@@ -1,3 +1,9 @@
+## [1.1.0-dev.3](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0-dev.2...v1.1.0-dev.3) (2026-12-13)
+
+### ✨ New Features
+
+* Make the cast screen look like Stremio's player ([cf70239](https://github.com/ZuricZ/streamio-cast/commit/cf70239f66126066894b402f63b40483a1831db8))
+
 ## [1.1.0-dev.2](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0-dev.1...v1.1.0-dev.2) (2026-12-13)
 
 ### 🐛 Bug Fixes
