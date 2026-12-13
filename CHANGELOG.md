@@ -1,3 +1,9 @@
+## [1.1.0-dev.1](https://github.com/ZuricZ/streamio-cast/compare/v1.0.0...v1.1.0-dev.1) (2026-12-13)
+
+### ✨ New Features
+
+* Cast button and subtitles for all of Stremio's player engines ([d0def83](https://github.com/ZuricZ/streamio-cast/commit/d0def83b089c31f6b4726796fe8a47e9005459c2))
+
 ## 1.0.0 (2026-12-13)
 
 ### ✨ New Features
