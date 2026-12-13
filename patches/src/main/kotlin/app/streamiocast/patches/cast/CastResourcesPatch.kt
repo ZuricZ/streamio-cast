@@ -21,13 +21,23 @@ internal val castResourcesPatch = patch {
                 setAttribute("$NS_ANDROID:exported", "false")
                 setAttribute("$NS_ANDROID:theme", "@android:style/Theme.DeviceDefault.DayNight")
                 setAttribute("$NS_ANDROID:label", "Cast")
-                setAttribute("$NS_ANDROID:configChanges", "orientation|screenSize|screenLayout|keyboardHidden|uiMode")
+                setAttribute("$NS_ANDROID:configChanges", "orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden")
             }
 
             // Read by CastContext to create the CastOptions.
             application.appendChild("meta-data") {
                 setAttribute("$NS_ANDROID:name", "com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME")
                 setAttribute("$NS_ANDROID:value", EXTENSION_CAST_OPTIONS_PROVIDER_NAME)
+            }
+
+            // From the manifest of play-services-basement. Play services checks it before it loads the
+            // Cast module; the value is in library-values.xml.
+            val metaData = application.children.filter { it.tag == "meta-data" }.mapNotNull { it.attribute("$NS_ANDROID:name") }
+            if ("com.google.android.gms.version" !in metaData) {
+                application.appendChild("meta-data") {
+                    setAttribute("$NS_ANDROID:name", "com.google.android.gms.version")
+                    setAttribute("$NS_ANDROID:value", "@integer/google_play_services_version")
+                }
             }
 
             // From the manifest of play-services-cast-framework, which Morphe does not merge.

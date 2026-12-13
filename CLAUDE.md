@@ -57,7 +57,8 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 
 1. **Bytecode patch**: at the start of `e7` case 2 (or on its returned intent), call an extension method, for example `CastHook.wrap(Intent original, Uri uri, long pos): Intent`. When casting is enabled, return an explicit intent to the extension's `CastActivity` carrying the uri and position; otherwise return the original intent. The user turns on "play in external player" in Stremio settings to use it.
 2. **Extension (Kotlin)**:
-   - `CastOptionsProvider` (receiver ID configurable: `C0CAF481`, falling back to `CC1AD845`).
+   - `CastOptionsProvider` (receiver ID is a patch option: `C0CAF481`, or `CC1AD845` if Stremio's stops working;
+     there is no automatic fallback at runtime).
    - `CastActivity`: device picker, then start the session, rewrite `127.0.0.1` to the LAN IP (use `ConnectivityManager`/`LinkProperties`; the `WifiManager` IP API is deprecated), `RemoteMediaClient.load(...)` with the position, then finish or show minimal controls.
    - Bundle `com.google.android.gms:play-services-cast-framework` and `androidx.mediarouter:mediarouter`.
 3. **Resource/manifest patch**: declare `CastActivity`, add `<meta-data android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME" android:value="...CastOptionsProvider"/>`, and inject the mediarouter/cast resources the libraries need. Morphe extensions merge code, not AAR resources. Minimize this by using a custom device picker (`MediaRouter` route list in a plain dialog) instead of `MediaRouteButton`/`MediaRouteChooserDialog`. Use `ResourcePatchContext.get(path, copy)` (arsclib layout differs from apktool).
@@ -87,11 +88,16 @@ Not yet checked (needs a phone, a Chromecast and the real APK):
 - Runtime: the R field remap, CastContext and MediaRouter with the remapped resources, the device picker,
   `127.0.0.1` streams over Wi-Fi, and what Stremio does with the result (`position` and `duration` extras,
   RESULT_OK).
-- Classes the extension shares with Stremio (AndroidX, GMS): the app's class wins and gets the extension's
-  missing methods. Version mismatches only show at runtime.
+- Classes the extension shares with Stremio (AndroidX, GMS): the app's copy wins **and the extension's extra
+  members are dropped** (R8 has shrunk the app's copy). Extension code that calls one fails with
+  NoSuchMethodError when it runs. The patch logs these calls (`SharedClassCheck`, a WARNING plus one INFO line
+  per member). On the stand-in that is 42 members, mostly `IconCompat` and androidx.lifecycle, none on the Cast
+  path. Read the list for the real APK and test those paths.
 
 Findings while building it:
-- Morphe merges an extension's classes; an app class of the same name wins (`ClassMerger`). Library R classes
+- Morphe merges an extension's classes; an app class of the same name wins (`ClassMerger`), whole: none of
+  the extension's members are added to it (checked: `IconCompat` has 71 members in the extension, 14 in the
+  stand-in and 14 in the output). Library R classes
   come with the extension, and library code reads them with `sget` (no inlined ids), so remapping the fields at
   runtime works. R fields in the extension are not final.
 - `resourceId()` only knows the input APK's resources, not ones a patch adds, so ids cannot be fixed at patch time.

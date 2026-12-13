@@ -34,7 +34,7 @@ public final class MediaUrls {
     }
 
     /**
-     * @return Whether the url points at the phone itself (127.0.0.1 or localhost).
+     * @return Whether the url points at the phone itself (127.0.0.1, localhost, 0.0.0.0 or [::1]).
      */
     public static boolean isLoopback(String url) {
         int[] host = url == null ? null : hostRange(url);
@@ -43,7 +43,8 @@ public final class MediaUrls {
 
     private static boolean isLoopbackHost(String host) {
         host = host.toLowerCase(Locale.ROOT);
-        return host.equals("127.0.0.1") || host.equals("localhost");
+        return host.equals("127.0.0.1") || host.equals("localhost") || host.equals("0.0.0.0")
+                || host.equals("[::1]");
     }
 
     /** Start and end index of the host, or null if the url has no scheme. Ignores user info. */
@@ -56,6 +57,10 @@ public final class MediaUrls {
         int at = url.lastIndexOf('@', end - 1);
         if (at >= start) start = at + 1;
         int hostEnd = start;
+        if (hostEnd < end && url.charAt(hostEnd) == '[') {
+            int close = url.indexOf(']', hostEnd);
+            if (close >= 0 && close < end) return new int[]{start, close + 1};
+        }
         while (hostEnd < end && url.charAt(hostEnd) != ':') hostEnd++;
         return new int[]{start, hostEnd};
     }
@@ -76,11 +81,15 @@ public final class MediaUrls {
     }
 
     /**
-     * @return The last path segment, decoded, as a fallback title.
+     * @return The last path segment, decoded, as a fallback title. Torrent stream urls end in the
+     * file index, such as {@code /<infohash>/0}, so a number gives "Stremio".
      */
     public static String titleFrom(Uri uri) {
-        String segment = uri.getLastPathSegment();
-        return segment == null || segment.isEmpty() ? "Stremio" : segment;
+        return titleFromSegment(uri.getLastPathSegment());
+    }
+
+    static String titleFromSegment(String segment) {
+        return segment == null || segment.isEmpty() || segment.matches("\\d+") ? "Stremio" : segment;
     }
 
     /**
@@ -103,8 +112,11 @@ public final class MediaUrls {
         if (network == null) return null;
         NetworkCapabilities caps = cm.getNetworkCapabilities(network);
         if (caps == null) return null;
-        if (lanOnly && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+        // A VPN network also reports the transport under it (Wi-Fi) from Android 12, but its
+        // address is not reachable from the Chromecast.
+        if (lanOnly && (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
             return null;
         }
         LinkProperties props = cm.getLinkProperties(network);

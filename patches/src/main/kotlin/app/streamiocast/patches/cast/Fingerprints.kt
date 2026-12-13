@@ -1,7 +1,6 @@
 package app.streamiocast.patches.cast
 
 import app.morphe.patcher.Fingerprint
-import app.morphe.patcher.string
 
 /**
  * Stremio's external player contract: `ActivityResultContract.createIntent(Context, input)`.
@@ -15,12 +14,8 @@ internal object ExternalPlayerIntentFingerprint : Fingerprint(
     isStatic = false,
     returnType = "Landroid/content/Intent;",
     parameters = listOf("Landroid/content/Context;", "L"),
-    filters = listOf(
-        string("return_result"),
-        string("startfrom"),
-        string("position"),
-        string("video/*"),
-    ),
+    // Unordered: the order of the putExtra calls is up to Stremio's source and R8.
+    strings = listOf("return_result", "startfrom", "position", "video/*"),
 )
 
 internal object CastConfigReceiverIdFingerprint : Fingerprint(

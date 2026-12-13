@@ -34,6 +34,17 @@ public class MediaUrlsTest {
         assertTrue(MediaUrls.isLoopback("http://localhost/abc"));
         assertFalse(MediaUrls.isLoopback("https://example.com/127.0.0.1"));
         assertFalse(MediaUrls.isLoopback(null));
+        assertTrue(MediaUrls.isLoopback("http://0.0.0.0:11470/abc/0"));
+        assertTrue(MediaUrls.isLoopback("http://[::1]:11470/abc/0"));
+        assertFalse(MediaUrls.isLoopback("http://[fe80::1]:11470/abc/0"));
+        assertEquals("http://192.168.1.23:11470/abc/0", MediaUrls.rewriteLoopback("http://[::1]:11470/abc/0", IP));
+    }
+
+    @Test
+    public void titles() {
+        assertEquals("Stremio", MediaUrls.titleFromSegment("0"));
+        assertEquals("Stremio", MediaUrls.titleFromSegment(null));
+        assertEquals("Movie.2024.mkv", MediaUrls.titleFromSegment("Movie.2024.mkv"));
     }
 
     @Test

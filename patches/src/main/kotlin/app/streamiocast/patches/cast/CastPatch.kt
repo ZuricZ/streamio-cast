@@ -22,17 +22,19 @@ internal const val EXTENSION_CAST_OPTIONS_PROVIDER_NAME = "app.streamiocast.exte
 
 private val R_CLASS = Regex("""^L(.+)/R\$([a-z]+);$""")
 
-/** R classes of the app before the extension is merged. Filled by [appRClassesPatch]. */
-private val appRClasses = HashSet<String>()
+private const val EXTENSION_RESOURCE = "/extensions/extension.mpe"
+
+/** Class types of the app before the extension is merged. Filled by [appClassesPatch]. */
+private val appClasses = HashSet<String>()
 
 /**
  * Runs before the extension is merged (the extension of a patch is merged right before it runs,
- * after its dependencies), so it sees only the app's own R classes.
+ * after its dependencies), so it sees only the app's own classes.
  */
-private val appRClassesPatch = patch {
+private val appClassesPatch = patch {
     execute {
-        appRClasses.clear()
-        classDefForEach { if (R_CLASS.matches(it.type)) appRClasses += it.type }
+        appClasses.clear()
+        classDefForEach { appClasses += it.type }
     }
 }
 
@@ -45,9 +47,9 @@ val castPatch = patch(
 ) {
     compatibleWith(COMPATIBILITY_STREMIO)
 
-    dependsOn(appRClassesPatch, castResourcesPatch)
+    dependsOn(appClassesPatch, castResourcesPatch)
 
-    extendWith("extensions/extension.mpe")
+    extendWith(EXTENSION_RESOURCE.removePrefix("/"))
 
     val receiverId by stringOption(
         key = "receiverId",
@@ -57,8 +59,8 @@ val castPatch = patch(
             "Default Media Receiver" to "CC1AD845",
         ),
         title = "Receiver app ID",
-        description = "The Cast receiver app that plays the video on the Chromecast. " +
-            "Stremio's receiver shows subtitles; the Default Media Receiver is Google's generic player.",
+        description = "The Cast receiver app that plays the video on the Chromecast: Stremio's own " +
+            "receiver, or Google's generic Default Media Receiver if Stremio's no longer works.",
         required = true,
     ) { it != null && it.matches(Regex("[0-9A-F]{8}")) }
 
@@ -75,7 +77,7 @@ val castPatch = patch(
                 addInstructionsAtControlFlowLabel(
                     index,
                     """
-                        invoke-static { v$register }, $EXTENSION_CAST_HOOK->wrap(Landroid/content/Intent;)Landroid/content/Intent;
+                        invoke-static/range { v$register .. v$register }, $EXTENSION_CAST_HOOK->wrap(Landroid/content/Intent;)Landroid/content/Intent;
                         move-result-object v$register
                     """,
                 )
@@ -84,7 +86,7 @@ val castPatch = patch(
             val contextRegister = if (AccessFlags.STATIC.isSet(accessFlags)) "p0" else "p1"
             addInstructions(
                 0,
-                "invoke-static { $contextRegister }, $EXTENSION_CAST_HOOK->onCreateIntent(Landroid/content/Context;)V",
+                "invoke-static/range { $contextRegister .. $contextRegister }, $EXTENSION_CAST_HOOK->onCreateIntent(Landroid/content/Context;)V",
             )
         }
 
@@ -94,10 +96,13 @@ val castPatch = patch(
         // 3. R classes that came with the extension, for LibraryResources to remap at runtime.
         val extensionRClasses = ArrayList<String>()
         classDefForEach { classDef ->
-            if (classDef.type !in appRClasses && R_CLASS.matches(classDef.type)) {
+            if (classDef.type !in appClasses && R_CLASS.matches(classDef.type)) {
                 extensionRClasses += classDef.type.substring(1, classDef.type.length - 1).replace('/', '.')
             }
         }
         LibraryResourcesRClassNamesFingerprint.method.returnEarly(extensionRClasses.sorted().joinToString(","))
+
+        // 4. Warn about extension calls into app classes that lack the member (see SharedClassCheck).
+        SharedClassCheck.run(appClasses, EXTENSION_RESOURCE)
     }
 }
