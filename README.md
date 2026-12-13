@@ -30,7 +30,7 @@ Click the button below, or manually add this repo url to Morphe Manager: https:/
 - `testing/stremio-stand-in/`: a small R8-minified app whose external player contract builds the same
   intent as Stremio 2.7.0, to test the patch without Stremio. Package `com.stremio.one.standin`, so it
   installs next to Stremio.
-- `scripts/extract_library_values.py`: regenerates `patches/src/main/resources/stremio/cast/library-values.xml`
+- `scripts/extract_library_values.py` (run with the mediarouter, cast-framework, cast, base and basement AARs): regenerates `patches/src/main/resources/stremio/cast/library-values.xml`
   from the library AARs after a library update.
 
 ## Development
