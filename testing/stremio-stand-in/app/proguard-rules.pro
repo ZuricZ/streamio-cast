@@ -5,6 +5,20 @@
     public android.content.Intent createIntent(android.content.Context, java.lang.Object);
 }
 
-# The real libVLC and mpv bindings keep these names for their native code.
--keep class org.videolan.libvlc.** { *; }
--keep class is.xyz.mpv.** { *; }
+# What the default rules keep for the real, native methods (-keepclasseswithmembernames ... native):
+# the class names and the native method names. Everything else in the stubs may be renamed, like in
+# a real app; the stub methods that stand for native ones are not native, so name them here.
+-keepclasseswithmembernames class org.videolan.libvlc.MediaPlayer {
+    *** native*(...);
+    long getTime();
+    void pause();
+}
+-keepclasseswithmembernames class org.videolan.libvlc.Media {
+    *** nativeGetMrl();
+}
+-keepclasseswithmembernames class is.xyz.mpv.MPVLib {
+    public static void command(java.lang.String[]);
+    public static void destroy();
+    public static *** getProperty*(...);
+    public static *** setProperty*(...);
+}

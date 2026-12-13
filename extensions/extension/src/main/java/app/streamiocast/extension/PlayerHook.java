@@ -17,18 +17,50 @@ public final class PlayerHook {
     private PlayerHook() {
     }
 
-    // region libVLC: org.videolan.libvlc.MediaPlayer
+    // region libVLC: org.videolan.libvlc.MediaPlayer, through its native methods
 
-    /** Start of {@code MediaPlayer.setMedia(IMedia)}, and the end of {@code MediaPlayer(IMedia)}. */
+    /** Before {@code MediaPlayer.nativeSetMedia(media)} and {@code nativeNewFromMedia(media, window)}. */
     public static void onVlcMedia(Object player, Object media) {
         try {
-            if (player == null || media == null) return;
-            Object uri = media.getClass().getMethod("getUri").invoke(media);
-            if (!(uri instanceof Uri)) return;
-            CastButton.onStream((Uri) uri, new VlcAdapter(player));
+            if (player == null) return;
+            if (media == null) {
+                CastButton.onStreamEnded(player);
+                return;
+            }
+            // nativeGetMrl is native, so R8 kept its name; getUri is the fallback.
+            Object mrl = callDeclared(media, "nativeGetMrl");
+            Uri uri = mrl instanceof String ? Uri.parse((String) mrl) : null;
+            if (uri == null) {
+                Object value = callDeclared(media, "getUri");
+                if (value instanceof Uri) uri = (Uri) value;
+            }
+            if (uri == null || uri.getScheme() == null || !uri.getScheme().startsWith("http")) return;
+            CastButton.onStream(uri, new VlcAdapter(player));
         } catch (Throwable t) {
             Log.w(CastHook.TAG, "libVLC hook failed", t);
         }
+    }
+
+    /** Before {@code MediaPlayer.nativeStop()} and {@code nativeRelease()}. */
+    public static void onVlcStop(Object player) {
+        CastButton.onStreamEnded(player);
+    }
+
+    /** Calls a method declared in the object's class or a superclass, private ones included. */
+    private static Object callDeclared(Object target, String name, Object... args) throws Exception {
+        Method method = findDeclared(target.getClass(), name, args.length);
+        if (method == null) return null;
+        method.setAccessible(true);
+        return method.invoke(target, args);
+    }
+
+    private static Method findDeclared(Class<?> type, String name, int parameters) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            for (Method method : c.getDeclaredMethods()) {
+                if (method.getName().equals(name) && method.getParameterTypes().length == parameters) return method;
+            }
+        }
+        return null;
     }
 
     private static final class VlcAdapter implements PlayerAdapter {
@@ -50,28 +82,31 @@ public final class PlayerHook {
         }
 
         @Override
+        public void play() {
+            call("nativePlay");
+        }
+
+        @Override
         public void seekTo(long positionMs) {
-            Object p = player.get();
-            if (p == null) return;
-            try {
-                p.getClass().getMethod("setTime", long.class).invoke(p, positionMs);
-            } catch (Throwable t) {
-                Log.w(CastHook.TAG, "libVLC setTime failed", t);
-            }
+            call("nativeSetTime", positionMs, true);
         }
 
         @Override
         public boolean isReleased() {
-            if (player.get() == null) return true;
-            Object result = call("isReleased");
-            return result instanceof Boolean && (Boolean) result;
+            // nativeStop and nativeRelease end the stream through onVlcStop.
+            return player.get() == null;
         }
 
-        private Object call(String name) {
+        @Override
+        public boolean owns(Object p) {
+            return p != null && p == player.get();
+        }
+
+        private Object call(String name, Object... args) {
             Object p = player.get();
             if (p == null) return null;
             try {
-                return p.getClass().getMethod(name).invoke(p);
+                return callDeclared(p, name, args);
             } catch (Throwable t) {
                 Log.w(CastHook.TAG, "libVLC " + name + " failed", t);
                 return null;
@@ -91,7 +126,7 @@ public final class PlayerHook {
                 Class<?> mpvLib = Class.forName(CastConfig.mpvLibClass());
                 CastButton.onStream(Uri.parse(args[1]), new MpvAdapter(mpvLib));
             } else if ("stop".equals(args[0]) || "quit".equals(args[0])) {
-                CastButton.onStreamEnded();
+                CastButton.onStreamEnded(null);
             }
         } catch (Throwable t) {
             Log.w(CastHook.TAG, "mpv hook failed", t);
@@ -100,7 +135,7 @@ public final class PlayerHook {
 
     /** Before every {@code MPVLib.destroy()} call. */
     public static void onMpvDestroy() {
-        CastButton.onStreamEnded();
+        CastButton.onStreamEnded(null);
     }
 
     private static final class MpvAdapter implements PlayerAdapter {
@@ -123,12 +158,27 @@ public final class PlayerHook {
 
         @Override
         public void pause() {
+            setPause(true);
+        }
+
+        @Override
+        public void play() {
+            setPause(false);
+        }
+
+        private void setPause(boolean pause) {
             try {
                 Method set = find("setPropertyBoolean", String.class, boolean.class, Boolean.class);
-                set.invoke(null, "pause", true);
+                set.invoke(null, "pause", pause);
             } catch (Throwable t) {
                 Log.w(CastHook.TAG, "mpv pause failed", t);
             }
+        }
+
+        @Override
+        public boolean owns(Object player) {
+            // MPVLib is static: there is one mpv player.
+            return true;
         }
 
         @Override
@@ -143,8 +193,13 @@ public final class PlayerHook {
 
         @Override
         public boolean isReleased() {
-            // MPVLib is static; the stop and destroy hooks end the stream.
-            return false;
+            // The stop and destroy hooks end the stream; idle-active is true once no file is loaded.
+            try {
+                Object idle = mpvLib.getMethod("getPropertyBoolean", String.class).invoke(null, "idle-active");
+                return idle instanceof Boolean && (Boolean) idle;
+            } catch (Throwable t) {
+                return false;
+            }
         }
 
         private Method find(String name, Class<?> first, Class<?>... secondOptions) throws NoSuchMethodException {

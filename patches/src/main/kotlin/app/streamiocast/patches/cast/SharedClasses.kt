@@ -1,6 +1,5 @@
 package app.streamiocast.patches.cast
 
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.validate
@@ -17,7 +16,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.immutable.ImmutableField
-import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
 import java.io.BufferedInputStream
 import java.util.logging.Logger
 
@@ -28,37 +26,52 @@ import java.util.logging.Logger
  * copy lacks because R8 removed what the app does not use. Extension code that uses such a member
  * would fail at runtime with NoSuchMethodError or NoSuchFieldError.
  *
- * [fix] adds the missing members to the app's class when that is safe: the class has the same
- * superclass in both, and every member of the app's copy is in the extension's copy with the same
- * signature (so R8 did not rename or change any of them, and the added code uses the same fields
- * as the app's code). Members are added for the whole class, and again for classes that the added
- * code needs, until nothing more is missing. What cannot be fixed this way is logged.
+ * The extension build renames most library classes so they cannot collide (see
+ * extensions/extension/build.gradle.kts); this handles the ones it keeps.
+ *
+ * [fix] adds the missing members to the app's class only when the app's copy is the extension's
+ * copy minus members: same superclass and class flags, and every member of the app's copy is in the
+ * extension's with the same signature, flags and, for methods, the same instructions (so R8 did not
+ * rename, inline into or otherwise change anything the added code could depend on, such as the
+ * fields a constructor sets). Members are added for the whole class, and again for classes that the
+ * added code needs, until nothing more is missing. What cannot be fixed this way is logged.
+ *
+ * R classes get only their missing fields, without values; the patch adds them to the classes that
+ * LibraryResources sets at runtime.
  */
 internal object SharedClasses {
     private val logger = Logger.getLogger(SharedClasses::class.java.name)
 
-    /** Name of the extension's static initializer when the app's class has its own. */
-    private const val EXTENSION_CLINIT = "streamiocast\$clinit"
+    private val PLATFORM = Regex("""^L(android/(?!support/)|java/|javax/(?!inject/)|dalvik/|org/json/|org/xml/|org/w3c/|org/apache/http/)""")
+    private val R_CLASS = Regex("""/R\$[a-z]+;$""")
 
     /** A member reference from extension code that the app's copy of its class does not have. */
     data class Missing(val fromClass: String, val member: String)
 
-    data class Result(val mergedClasses: List<String>, val remaining: List<Missing>)
+    data class Result(val mergedClasses: List<String>, val mergedRClasses: List<String>, val remaining: List<Missing>)
 
     fun fix(appTypes: Set<String>, extensionResource: String): Result {
         val stream = SharedClasses::class.java.getResourceAsStream(extensionResource) ?: run {
             logger.warning("Shared class check skipped: $extensionResource not found")
-            return Result(emptyList(), emptyList())
+            return Result(emptyList(), emptyList(), emptyList())
         }
         val extension = BufferedInputStream(stream).use { DexBackedDexFile.fromInputStream(Opcodes.getDefault(), it) }
         val extensionClasses = extension.classes.associateBy { it.type }
 
         // Code that runs: the extension's own classes, and members added to app classes.
         val code = ArrayList<Pair<String, Method>>()
-        extension.classes.filter { it.type !in appTypes }.forEach { c -> c.methods.forEach { code += c.type to it } }
+        // Not R8's helper classes of a class the app has: only the extension's copy, which Morphe
+        // drops, uses them.
+        fun helperOfDropped(type: String): Boolean {
+            val cut = type.indexOf("\$\$ExternalSynthetic")
+            return cut > 0 && type.substring(0, cut) + ";" in appTypes
+        }
+        extension.classes.filter { it.type !in appTypes && !helperOfDropped(it.type) }
+            .forEach { c -> c.methods.forEach { code += c.type to it } }
 
         val added = HashMap<String, MutableSet<String>>()
         val merged = ArrayList<String>()
+        val mergedR = ArrayList<String>()
         val refused = HashSet<String>()
         var scanFrom = 0
         while (true) {
@@ -70,6 +83,11 @@ internal object SharedClasses {
             if (toMerge.isEmpty()) break
             for (type in toMerge) {
                 val extensionClass = extensionClasses.getValue(type)
+                if (R_CLASS.containsMatchIn(type)) {
+                    added[type] = mergeRFields(mutableClassDefBy(type), extensionClass)
+                    mergedR += type
+                    continue
+                }
                 val reason = unsafeReason(classDefByOrNull(type)!!, extensionClass)
                 if (reason != null) {
                     refused += type
@@ -103,7 +121,8 @@ internal object SharedClasses {
                 }
             }
         }
-        return Result(merged, remaining)
+        if (mergedR.isNotEmpty()) logger.info("Added missing fields to ${mergedR.size} app R classes: ${mergedR.joinToString()}")
+        return Result(merged, mergedR, remaining)
     }
 
     private fun scan(
@@ -124,7 +143,10 @@ internal object SharedClasses {
                     is FieldReference -> reference.definingClass to fieldKey(reference)
                     else -> continue
                 }
-                if (owner !in appTypes) continue
+                // A copy of a platform class in a dex file loses to the real one at runtime.
+                if (PLATFORM.containsMatchIn(owner)) continue
+                // Owners outside the app can still inherit the member from an app class.
+                if (owner !in appTypes && classDefByOrNull(owner) == null) continue
                 val found = resolved.getOrPut("$owner->$key") { hasMember(owner, key, added, HashSet()) }
                 if (!found) missing += Missing(fromClass, "$owner->$key")
             }
@@ -167,60 +189,60 @@ internal object SharedClasses {
         if (AccessFlags.INTERFACE.isSet(app.accessFlags) != AccessFlags.INTERFACE.isSet(extension.accessFlags)) {
             return "interface in one of them only"
         }
-        val extensionMembers = (extension.methods.map(::memberKey) + extension.fields.map(::memberKey)).toSet()
-        val foreign = (app.methods.map(::memberKey) + app.fields.map(::memberKey)).filter { it !in extensionMembers }
+        if (app.accessFlags != extension.accessFlags) return "class flags differ"
+        if (app.interfaces.toSet() != extension.interfaces.toSet()) return "interfaces differ"
+        val extensionFields = extension.fields.associateBy(::memberKey)
+        val extensionMethods = extension.methods.associateBy(::memberKey)
+        val foreign = app.fields.filter { extensionFields[memberKey(it)]?.accessFlags != it.accessFlags }.map(::memberKey) +
+            app.methods.filter { extensionMethods[memberKey(it)]?.accessFlags != it.accessFlags }.map(::memberKey)
         if (foreign.isNotEmpty()) {
-            return "the app's copy has members the extension's lacks (renamed or changed by R8), such as " +
-                foreign.take(3).joinToString()
+            return "the app's copy has members that the extension's lacks or declares differently (renamed or " +
+                "changed by R8), such as " + foreign.take(3).joinToString()
+        }
+        val changed = app.methods.filter { method ->
+            !sameCode(method, extensionMethods.getValue(memberKey(method)))
+        }.map(::memberKey)
+        if (changed.isNotEmpty()) {
+            return "R8 changed the code of " + changed.take(3).joinToString()
         }
         return null
+    }
+
+    private fun sameCode(a: Method, b: Method): Boolean {
+        val x = a.implementation?.instructions?.map { it.opcode }
+        val y = b.implementation?.instructions?.map { it.opcode }
+        return x == y
+    }
+
+    /** Adds the missing static int fields, without values: LibraryResources sets them by name. */
+    private fun mergeRFields(app: MutableClass, extension: ClassDef): MutableSet<String> {
+        val appKeys = app.fields.map(::memberKey).toSet()
+        val added = HashSet<String>()
+        extension.fields.filter { memberKey(it) !in appKeys && it.type == "I" && AccessFlags.STATIC.isSet(it.accessFlags) }
+            .forEach { field ->
+                app.fields += ImmutableField(
+                    app.type, field.name, field.type, AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                    null, null, null,
+                ).toMutable()
+                added += memberKey(field)
+            }
+        return added
     }
 
     /** Adds the extension's members that [app] lacks. Returns the added methods, as in the extension. */
     private fun merge(app: MutableClass, extension: ClassDef): List<Method> {
         val appKeys = (app.methods.map(::memberKey) + app.fields.map(::memberKey)).toSet()
-        val appClinit = app.methods.firstOrNull { it.name == "<clinit>" }
-        val extensionClinit = extension.methods.firstOrNull { it.name == "<clinit>" }
-
-        // Static fields that the extension's initializer sets; with a renamed initializer they are
-        // set outside <clinit>, so they must not be final.
-        val initializedStatics = extensionClinit?.implementation?.instructions
-            ?.filter { it.opcode.name.startsWith("sput") }
-            ?.mapNotNull { ((it as ReferenceInstruction).reference as? FieldReference)?.takeIf { f -> f.definingClass == app.type }?.name }
-            ?.toSet().orEmpty()
-
+        // Same instructions in every method the app has, so a static initializer of the extension's
+        // is added only when the app has none.
         extension.fields.filter { memberKey(it) !in appKeys }.forEach { field ->
-            val flags = if (AccessFlags.STATIC.isSet(field.accessFlags) && field.name in initializedStatics) {
-                field.accessFlags and AccessFlags.FINAL.value.inv()
-            } else {
-                field.accessFlags
-            }
             app.fields += ImmutableField(
-                app.type, field.name, field.type, flags, field.initialValue, field.annotations, field.hiddenApiRestrictions,
+                app.type, field.name, field.type, field.accessFlags, field.initialValue, field.annotations,
+                field.hiddenApiRestrictions,
             ).toMutable()
         }
 
-        val addedMethods = extension.methods.filter { memberKey(it) !in appKeys }.toMutableList()
+        val addedMethods = extension.methods.filter { memberKey(it) !in appKeys }
         addedMethods.forEach { app.methods += it.toMutable() }
-
-        // Both have a static initializer: run the extension's first, then the app's, so the app's
-        // values win for the fields both have.
-        if (appClinit != null && extensionClinit != null && initializedStatics.any { name ->
-                extension.fields.any { it.name == name && memberKey(it) !in appKeys }
-            }
-        ) {
-            val renamed = ImmutableMethod(
-                app.type, EXTENSION_CLINIT, extensionClinit.parameters, extensionClinit.returnType,
-                AccessFlags.PRIVATE.value or AccessFlags.STATIC.value or AccessFlags.SYNTHETIC.value,
-                extensionClinit.annotations, extensionClinit.hiddenApiRestrictions, extensionClinit.implementation,
-            )
-            app.methods += renamed.toMutable()
-            addedMethods += renamed
-            appClinit.addInstructions(0, "invoke-static { }, ${app.type}->$EXTENSION_CLINIT()V")
-        }
-
-        val missingInterfaces = extension.interfaces.filter { it !in app.interfaces }
-        if (missingInterfaces.isNotEmpty()) (app.interfaces as MutableList<String>) += missingInterfaces
 
         return addedMethods
     }

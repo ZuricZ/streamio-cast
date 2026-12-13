@@ -19,8 +19,9 @@ import java.lang.reflect.Modifier;
  * none, so a missing resource fails with Resources.NotFoundException instead of silently loading an
  * unrelated one.
  * <p>
- * Only R classes that the extension added are remapped; R classes that Stremio itself has keep their
- * values. The patch writes that list into {@link #rClassNames()}.
+ * Only R classes that the extension added are remapped, and R classes of Stremio's that the patch added
+ * fields to (only their non-final fields, which are the added ones). The patch writes that list into
+ * {@link #rClassNames()}.
  */
 public final class LibraryResources {
     private static volatile boolean done;
@@ -59,7 +60,9 @@ public final class LibraryResources {
                 continue;
             }
             for (Field field : rClass.getDeclaredFields()) {
-                if (field.getType() != int.class || !Modifier.isStatic(field.getModifiers())) continue;
+                // Final fields are the app's own, with the app's ids; the others came with the extension.
+                int modifiers = field.getModifiers();
+                if (field.getType() != int.class || !Modifier.isStatic(modifiers) || Modifier.isFinal(modifiers)) continue;
                 try {
                     field.setAccessible(true);
                     int id = resources.getIdentifier(field.getName(), type, packageName);

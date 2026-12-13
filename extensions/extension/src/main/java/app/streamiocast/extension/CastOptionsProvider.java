@@ -24,8 +24,10 @@ public class CastOptionsProvider implements OptionsProvider {
                 .setNotificationOptions(null)
                 .setMediaSessionEnabled(false)
                 .build();
+        String receiverId = ReceiverChoice.current(context);
+        ReceiverChoice.applied(receiverId);
         return new CastOptions.Builder()
-                .setReceiverApplicationId(ReceiverChoice.current(context))
+                .setReceiverApplicationId(receiverId)
                 .setResumeSavedSession(true)
                 .setEnableReconnectionService(false)
                 .setCastMediaOptions(mediaOptions)

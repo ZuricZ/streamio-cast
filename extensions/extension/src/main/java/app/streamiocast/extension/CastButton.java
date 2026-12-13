@@ -43,7 +43,10 @@ public final class CastButton {
 
     private static Uri streamUri;
     private static PlayerAdapter player;
+    /** The activity that was on screen when the stream started: the player's. */
+    private static WeakReference<Activity> playerActivity = new WeakReference<>(null);
     private static Overlay overlay;
+    private static final Runnable POLL = CastButton::poll;
 
     private CastButton() {
     }
@@ -65,16 +68,24 @@ public final class CastButton {
             Log.i(CastHook.TAG, "Player stream " + uri);
             streamUri = uri;
             player = adapter;
+            playerActivity = new WeakReference<>(resumed.get());
             attach(resumed.get());
         });
     }
 
-    static void onStreamEnded() {
+    /** @param owner The player object that stopped, or null for any. */
+    static void onStreamEnded(Object owner) {
         MAIN.post(() -> {
-            streamUri = null;
-            player = null;
-            detach();
+            if (player != null && owner != null && !player.owns(owner)) return;
+            endStream();
         });
+    }
+
+    private static void endStream() {
+        streamUri = null;
+        player = null;
+        playerActivity = new WeakReference<>(null);
+        detach();
     }
 
     /** From {@link CastActivity} when it was opened by the button and closes. */
@@ -82,14 +93,19 @@ public final class CastButton {
         MAIN.post(() -> {
             PlayerAdapter p = player;
             if (p == null || p.isReleased() || positionMs <= 0) return;
-            // While the Chromecast plays, the phone stays paused at the cast position.
+            // While the Chromecast plays, the phone stays paused at the cast position; otherwise it
+            // plays on from where casting stopped.
             p.seekTo(positionMs);
             if (stillCasting) p.pause();
+            else p.play();
         });
     }
 
     private static void attach(Activity activity) {
         if (activity == null || streamUri == null || CastHook.isOwnActivity(activity)) return;
+        // Stream reported while no activity was resumed: the next one is the player's.
+        if (playerActivity.get() == null) playerActivity = new WeakReference<>(activity);
+        if (playerActivity.get() != activity) return;
         if (overlay != null && overlay.activity == activity) {
             overlay.showFor(SHOW_MS);
             return;
@@ -101,10 +117,12 @@ public final class CastButton {
         ((ViewGroup) content).addView(overlay, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         overlay.showFor(SHOW_MS);
-        MAIN.postDelayed(CastButton::poll, POLL_MS);
+        MAIN.removeCallbacks(POLL);
+        MAIN.postDelayed(POLL, POLL_MS);
     }
 
     private static void detach() {
+        MAIN.removeCallbacks(POLL);
         if (overlay == null) return;
         ViewGroup parent = (ViewGroup) overlay.getParent();
         if (parent != null) parent.removeView(overlay);
@@ -117,12 +135,10 @@ public final class CastButton {
         if (overlay == null) return;
         PlayerAdapter p = player;
         if (p == null || p.isReleased()) {
-            streamUri = null;
-            player = null;
-            detach();
+            endStream();
             return;
         }
-        MAIN.postDelayed(CastButton::poll, POLL_MS);
+        MAIN.postDelayed(POLL, POLL_MS);
     }
 
     private static void onClick(Activity activity) {

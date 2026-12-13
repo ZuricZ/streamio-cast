@@ -12,10 +12,45 @@ public final class ReceiverChoice {
     private static final String PREFS = "app.streamiocast.cast";
     private static final String KEY_FALLBACK = "use_default_receiver";
 
-    /** Fallback for this process only, after a stream failed to play. */
+    /** Fallback for the current cast only, after a stream failed to play. */
     private static volatile boolean temporaryFallback;
 
+    /** The receiver id CastContext was last given (by the options or by {@link #apply}). */
+    private static volatile String applied;
+
     private ReceiverChoice() {
+    }
+
+    /** Called when a new cast starts: a fallback after a playback error does not carry over. */
+    public static void newCast() {
+        temporaryFallback = false;
+    }
+
+    /** Whether the default receiver is in use because Stremio's did not start on this phone before. */
+    public static boolean isRemembered(Context context) {
+        return CastConfig.STREMIO_RECEIVER.equals(CastConfig.receiverId())
+                && prefs(context).getBoolean(KEY_FALLBACK, false);
+    }
+
+    public static void forget(Context context) {
+        prefs(context).edit().remove(KEY_FALLBACK).apply();
+    }
+
+    /** Records the id given to CastContext; {@link CastOptionsProvider} calls it too. */
+    static void applied(String receiverId) {
+        applied = receiverId;
+    }
+
+    /**
+     * Gives CastContext the current receiver id if it has another one. Only without a session:
+     * changing it ends the current session.
+     */
+    public static void apply(Context context, com.google.android.gms.cast.framework.CastContext castContext) {
+        String id = current(context);
+        if (!id.equals(applied)) {
+            castContext.setReceiverApplicationId(id);
+            applied = id;
+        }
     }
 
     public static String current(Context context) {
@@ -33,8 +68,9 @@ public final class ReceiverChoice {
     }
 
     /**
-     * @param remember Whether to keep using the default receiver. Only when Stremio's receiver did
-     *                 not start: a stream that fails to play may fail on any receiver.
+     * @param remember Whether to keep using the default receiver. Only when the device reports that it
+     *                 cannot find Stremio's receiver: a stream that fails to play, or a session that
+     *                 fails to start, may fail on any receiver.
      */
     public static void useFallback(Context context, boolean remember) {
         temporaryFallback = true;

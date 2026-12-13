@@ -3,6 +3,7 @@ package app.streamiocast.patches.cast
 import app.morphe.patcher.resource.hasResourceId
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.readXml
+import app.morphe.patcher.patch.resourceFile
 import app.morphe.patcher.patch.resourceXml
 import app.morphe.patcher.resource.ResourceType
 
@@ -59,6 +60,17 @@ internal val castResourcesPatch = patch {
                 ?: manifest.root.insertChild(application.index, "queries")
             queries.appendChild("package") {
                 setAttribute("$NS_ANDROID:name", "com.google.android.gms.policy_cast_dynamite")
+            }
+        }
+
+        // META-INF/services files of the bundled libraries, with the extension's class names (written
+        // by the extension build). Morphe merges only dex code; ServiceLoader reads these from the APK.
+        object {}.javaClass.getResourceAsStream("/extensions/extension.services")?.bufferedReader()?.use { reader ->
+            reader.readLines().filter { '=' in it }.forEach { line ->
+                val service = line.substringBefore('=')
+                val file = resourceFile("META-INF/services/$service", false)
+                file.parentFile.mkdirs()
+                file.writeText(line.substringAfter('=').split(',').joinToString("\n", postfix = "\n"))
             }
         }
 

@@ -89,16 +89,22 @@ Not yet checked (needs a phone, a Chromecast and the real APK):
   `127.0.0.1` streams over Wi-Fi, and what Stremio does with the result (`position` and `duration` extras,
   RESULT_OK).
 - Classes the extension shares with Stremio. Handled in two steps. (1) The extension build renames the bundled
-  library classes (`X` becomes `X$$sc` in the same package; see `extensions/extension/build.gradle.kts`), except
-  Cast, R, `android.support`, classes with native methods or reflection annotations, and names that appear as
-  strings. (2) `SharedClasses` in the patch adds missing members to the app's copy of what is left, when the app's
-  members are a subset of the extension's, and logs anything still missing (WARNING, INFO per member). On the
+  library classes (`X` becomes `X$$sc` in the same package; see `extensions/extension/build.gradle.kts` and
+  `build/morphe/relocation.txt`). Kept: own, Cast, R and platform classes (a dex copy of `android.*` loses to the
+  real class), classes named in library manifests, strings passed to class lookups, native-method classes,
+  `android.support` Parcelables, and the supertypes and member types of those. `META-INF/services` files are
+  renamed too and added by `CastResourcesPatch`. (2) `SharedClasses` adds missing members to the app's copy of a
+  kept class only when it is the extension's copy minus members (same class flags, member flags and opcodes),
+  gives app R classes their missing fields (set by LibraryResources), and logs anything still missing. On the
   stand-in, nothing is left. Read the log for the real APK. Not tested at runtime: whether the renamed GMS
   basement classes (DynamiteModule, GoogleApiAvailability) work next to Stremio's own copies.
 - The player cast button (`CastButton`, `PlayerHook`, `PlayerButtonHooks.kt`). Which player library Stremio 2.7.0
-  uses is not known. Hooked: libVLC and mpv, by the names their native code needs. If the log says "no supported
-  player library found" or names media3, the button needs a hook found in the real APK: the player screen's call
-  that starts a stream, calling `CastButton.onStream(uri, adapter)` and `onStreamEnded()`.
+  uses is not known. Hooked at call sites of native methods (names fixed for JNI): libVLC (`nativeSetMedia`,
+  `nativeNewFromMedia`, `nativeStop`, `nativeRelease`; URL from `Media.nativeGetMrl`) and mpv (`MPVLib.command`,
+  `destroy`). libVLC ships no consumer keep rules (checked in libvlc-all 3.6.0), so its Java methods such as
+  `setMedia` may be renamed; only the natives are relied on. If the log says "no supported player library
+  found" or names media3, the button needs a hook found in the real APK: the player screen's call that starts a
+  stream, calling `CastButton.onStream(uri, adapter)` and `onStreamEnded(player)`.
 
 Findings while building it:
 - Morphe merges an extension's classes; an app class of the same name wins (`ClassMerger`), whole: none of
@@ -112,8 +118,9 @@ Findings while building it:
 - On the stand-in, R8 inlined `createIntent` into its caller until a keep rule stopped it. If a future Stremio
   build inlines it the same way, the fingerprint will not match.
 - Subtitles are not wired yet: the hook only gets the stream uri and position.
-- The receiver falls back to `CC1AD845` by itself: once per cast after a load or playback error, and for good
-  (SharedPreferences `app.streamiocast.cast`) when the device reports APPLICATION_NOT_FOUND or NOT_RUNNING.
+- The receiver falls back to `CC1AD845` by itself: once per cast after a session start, load or playback
+  failure (reset when the next cast starts), and for good (SharedPreferences `app.streamiocast.cast`) only when
+  the device reports APPLICATION_NOT_FOUND. CastActivity then shows "Use Stremio's receiver again".
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
 
 ## References

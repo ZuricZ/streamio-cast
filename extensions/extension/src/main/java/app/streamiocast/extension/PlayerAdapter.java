@@ -10,8 +10,13 @@ interface PlayerAdapter {
 
     void pause();
 
+    void play();
+
     void seekTo(long positionMs);
 
     /** @return Whether the player was released, so its stream is no longer on screen. */
     boolean isReleased();
+
+    /** @return Whether this adapter controls {@code player}, the object a library hook reports. */
+    boolean owns(Object player);
 }

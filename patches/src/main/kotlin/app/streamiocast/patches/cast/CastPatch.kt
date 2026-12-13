@@ -93,20 +93,22 @@ val castPatch = patch(
         // 2. Receiver app id.
         CastConfigReceiverIdFingerprint.method.returnEarly(receiverId!!)
 
-        // 3. R classes that came with the extension, for LibraryResources to remap at runtime.
-        val extensionRClasses = ArrayList<String>()
-        classDefForEach { classDef ->
-            if (classDef.type !in appClasses && R_CLASS.matches(classDef.type)) {
-                extensionRClasses += classDef.type.substring(1, classDef.type.length - 1).replace('/', '.')
-            }
-        }
-        LibraryResourcesRClassNamesFingerprint.method.returnEarly(extensionRClasses.sorted().joinToString(","))
-
-        // 4. The cast button over Stremio's player.
+        // 3. The cast button over Stremio's player.
         val mpvLibClass = PlayerButtonHooks.apply(appClasses)
         CastConfigMpvLibClassFingerprint.method.returnEarly(mpvLibClass.orEmpty())
 
-        // 5. Members that extension code needs in app classes that R8 shrank (see SharedClasses).
-        SharedClasses.fix(appClasses, EXTENSION_RESOURCE)
+        // 4. Members that extension code needs in app classes that R8 shrank (see SharedClasses).
+        val shared = SharedClasses.fix(appClasses, EXTENSION_RESOURCE)
+
+        // 5. R classes for LibraryResources to set at runtime: those that came with the extension,
+        // and the app's R classes that got fields for the extension in step 4.
+        val rClasses = ArrayList<String>()
+        classDefForEach { classDef ->
+            if (classDef.type !in appClasses && R_CLASS.matches(classDef.type)) rClasses += classDef.type
+        }
+        rClasses += shared.mergedRClasses
+        LibraryResourcesRClassNamesFingerprint.method.returnEarly(
+            rClasses.map { it.substring(1, it.length - 1).replace('/', '.') }.sorted().joinToString(","),
+        )
     }
 }
