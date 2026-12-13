@@ -64,6 +64,7 @@ public class CastActivity extends Activity {
     private ArrayAdapter<String> pickerAdapter;
     private final List<MediaRouter.RouteInfo> pickerRoutes = new ArrayList<>();
     private boolean loadRequested;
+    private RemoteMediaClient attachedClient;
     private long lastPositionMs;
     private long durationMs;
 
@@ -267,8 +268,15 @@ public class CastActivity extends Activity {
             showError("The Cast device did not open a media channel.");
             return;
         }
-        client.registerCallback(mediaCallback);
-        client.addProgressListener(progressListener, 1000);
+        if (client != attachedClient) {
+            if (attachedClient != null) {
+                attachedClient.unregisterCallback(mediaCallback);
+                attachedClient.removeProgressListener(progressListener);
+            }
+            client.registerCallback(mediaCallback);
+            client.addProgressListener(progressListener, 1000);
+            attachedClient = client;
+        }
         titleView.setText(MediaUrls.titleFrom(streamUri) + " on " + deviceName(session));
 
         if (loadRequested) return;
@@ -278,6 +286,7 @@ public class CastActivity extends Activity {
         String lanIp = MediaUrls.lanIpv4(this);
         String castUrl = MediaUrls.rewriteLoopback(url, lanIp);
         if (lanIp == null && MediaUrls.isLoopback(url)) {
+            loadRequested = false;
             showError("Connect the phone to Wi-Fi: the Chromecast cannot reach this stream otherwise.");
             return;
         }
@@ -424,10 +433,9 @@ public class CastActivity extends Activity {
     protected void onDestroy() {
         stopDiscovery();
         if (pickerDialog != null) pickerDialog.dismiss();
-        RemoteMediaClient client = client();
-        if (client != null) {
-            client.unregisterCallback(mediaCallback);
-            client.removeProgressListener(progressListener);
+        if (attachedClient != null) {
+            attachedClient.unregisterCallback(mediaCallback);
+            attachedClient.removeProgressListener(progressListener);
         }
         if (castContext != null) {
             castContext.getSessionManager().removeSessionManagerListener(sessionListener, CastSession.class);
