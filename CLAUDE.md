@@ -50,6 +50,11 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
   `D(float)` subtitle size, `T(ArrayList)` add addon subtitle tracks, `K(track)` select a track (null: subtitles
   off), `stop()`, `release()`. Track class `p87` prints `Track(type=, id=, uri=, label=, language=, embedded=, …)`;
   type enum `d97` is `AUDIO`, `TEXT`, `VIDEO`, `UNKNOWN`. Addon subtitles have a `uri`; embedded ones do not.
+- **Player control bar**: one Row (`g93.g`) of icon buttons drawn by `jn.c(modifier, @DrawableRes icon,
+  description, tint, enabled, onClick: ji2 /*Function0*/, composer, changed, defaults)`: subtitles, audio, speed,
+  scale (each shown when it applies), then always `R.drawable.external_player`. No cast button or icon exists in
+  2.x. Stremio's icons are plain drawables (`subtitles`, `audio_tracks`, `speed`, `scale`, `external_player`,
+  `tv`, ...).
 - With "Play in external player" on and Stremio's "Run in the background" server setting off, Stremio shows
   "To play content in an external player without interruption, the server must run in the background" and opens
   its settings. That is Stremio's own dialog, not the patch's.
@@ -94,10 +99,19 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 On a phone and Chromecast with the real Stremio 2.7.0 (patched with Morphe Manager): casting through "Play in
 external player" works, so the `e7` fingerprint, CastActivity, the device picker and the resources work. The
 cast button did not appear: its hooks were on libVLC natives, but the stream played in Stremio's ExoPlayer.
-Now the button hooks Stremio's player interface `n65` (`StremioPlayerHooks.kt`, found by the `Track(type=`
-string and signatures), which covers all engines and also gives the selected subtitle; the libVLC/mpv native
-hooks are only a fallback. Patch log on the real APK: "hooked Stremio's player interface Ln65; in 5 engines (22
-methods)". Not yet tried on the device: the button, subtitles.
+Now the stream, position and subtitle come from Stremio's player interface `n65` (`StremioPlayerHooks.kt`,
+found by the `Track(type=` string and signatures), which covers all engines; the libVLC/mpv native hooks are
+only a fallback.
+
+The first button was a floating overlay at the top right of the player, which covered and blocked Stremio's own
+buttons there (user report). It was removed. The button is now drawn by Stremio itself, in its control bar after
+the external player button (`ControlBarButtonHook.kt`): the patch inserts `CastButton.compose(composer)` after
+that `jn.c` call (found by the `external_player` drawable id and the function's shape), which calls `jn.c` again
+by reflection with the patch's `drawable/streamiocast_cast` icon and `CastClick` as onClick (`CastClick`'s
+placeholder interface is replaced with the app's `ji2` at patch time). The user wants the button like Stremio
+1.x had it: an icon among the player's own controls, nothing covered. Patch log on the real APK: "added to
+Stremio's control bar after the external player button (Ljn;->c, onClick Lji2;)". Not yet tried on the
+device: the button, subtitles.
 
 Done and checked without a device, against `testing/stremio-stand-in` (see README):
 - Patch "Cast to Chromecast" (`patches/.../cast/`), extension (`extensions/extension/`), resources.
@@ -120,13 +134,9 @@ Not yet checked (needs a phone, a Chromecast and the real APK):
   gives app R classes their missing fields (set by LibraryResources), and logs anything still missing. On the
   stand-in, nothing is left. Read the log for the real APK. Not tested at runtime: whether the renamed GMS
   basement classes (DynamiteModule, GoogleApiAvailability) work next to Stremio's own copies.
-- The player cast button (`CastButton`, `PlayerHook`, `PlayerButtonHooks.kt`). Which player library Stremio 2.7.0
-  uses is not known. Hooked at call sites of native methods (names fixed for JNI): libVLC (`nativeSetMedia`,
-  `nativeNewFromMedia`, `nativeStop`, `nativeRelease`; URL from `Media.nativeGetMrl`) and mpv (`MPVLib.command`,
-  `destroy`). libVLC ships no consumer keep rules (checked in libvlc-all 3.6.0), so its Java methods such as
-  `setMedia` may be renamed; only the natives are relied on. If the log says "no supported player library
-  found" or names media3, the button needs a hook found in the real APK: the player screen's call that starts a
-  stream, calling `CastButton.onStream(uri, adapter)` and `onStreamEnded(player)`.
+- Fallback when `n65` is not found (as on the stand-in): native call sites of libVLC (`nativeSetMedia`,
+  `nativeNewFromMedia`, `nativeStop`, `nativeRelease`) and mpv (static `MPVLib.command`, `destroy`). Without
+  Stremio's control bar (stand-in) there is no button; casting still works through the external player.
 
 Findings while building it:
 - Morphe merges an extension's classes; an app class of the same name wins (`ClassMerger`), whole: none of

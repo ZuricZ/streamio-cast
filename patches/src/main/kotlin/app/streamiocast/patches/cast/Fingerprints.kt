@@ -45,3 +45,10 @@ internal object CastConfigStremioPlayerFingerprint : Fingerprint(
     returnType = "Ljava/lang/String;",
     parameters = listOf(),
 )
+
+internal object CastConfigBarButtonFingerprint : Fingerprint(
+    definingClass = EXTENSION_CAST_CONFIG,
+    name = "barButton",
+    returnType = "Ljava/lang/String;",
+    parameters = listOf(),
+)

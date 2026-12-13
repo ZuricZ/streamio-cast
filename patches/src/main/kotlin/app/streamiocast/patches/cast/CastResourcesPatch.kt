@@ -74,6 +74,21 @@ internal val castResourcesPatch = patch {
             }
         }
 
+        // The cast icon for the button in Stremio's control bar (Material "cast", 24 dp). Stremio's
+        // icon button tints it like its other icons.
+        if (!hasResourceId(ResourceType.DRAWABLE, "streamiocast_cast")) {
+            resourceFile("res/drawable/streamiocast_cast.xml", false).apply { parentFile.mkdirs() }.writeText(
+                """
+                <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                    android:width="24dp" android:height="24dp"
+                    android:viewportWidth="24" android:viewportHeight="24">
+                    <path android:fillColor="#FFFFFFFF"
+                        android:pathData="M21,3L3,3c-1.1,0 -2,0.9 -2,2v3h2L3,5h18v14h-7v2h7c1.1,0 2,-0.9 2,-2L23,5c0,-1.1 -0.9,-2 -2,-2zM1,18v3h3c0,-1.66 -1.34,-3 -3,-3zM1,14v2c2.76,0 5,2.24 5,5h2c0,-3.87 -3.13,-7 -7,-7zM1,10v2c4.97,0 9,4.03 9,9h2c0,-6.08 -4.93,-11 -11,-11z" />
+                </vector>
+                """.trimIndent() + "\n",
+            )
+        }
+
         // Value resources of the bundled libraries that the app does not have yet.
         // LibraryResources in the extension maps the libraries' R fields to them at runtime.
         val source = object {}.javaClass.getResourceAsStream("/stremio/cast/library-values.xml")

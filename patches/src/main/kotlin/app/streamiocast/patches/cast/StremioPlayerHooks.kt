@@ -23,6 +23,7 @@ internal const val EXTENSION_STREMIO_PLAYER = "L$EXTENSION_PACKAGE/StremioPlayer
  *   also names its fields;
  * - the interface has `(Uri, long)` (load at a position), `(track)` (select a track) and the
  *   methods getDuration, isPlaying, pause, stop and release, whose names it shares with media3;
+ * Only release() ends a stream: libVLC's stop() only pauses.
  * - seek and the subtitle delay are both `(long)`: their mpv and libVLC implementations tell them
  *   apart (mpv properties "time-pos" and "sub-delay", libVLC setTime and setSpuDelay).
  */
@@ -80,7 +81,6 @@ internal object StremioPlayerHooks {
             "tracks" to "onTracks(Ljava/lang/Object;Ljava/lang/Object;)V",
             "track" to "onTrack(Ljava/lang/Object;Ljava/lang/Object;)V",
             "subDelay" to "onSubtitleDelay(Ljava/lang/Object;J)V",
-            "stop" to "onStop(Ljava/lang/Object;)V",
             "release" to "onStop(Ljava/lang/Object;)V",
         )
         var hooked = 0

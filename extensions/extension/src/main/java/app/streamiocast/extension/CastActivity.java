@@ -472,8 +472,9 @@ public class CastActivity extends Activity {
         loadedSessionId = sessionId;
         playbackErrorShown = false;
 
-        String subtitle = MediaUrls.subtitleUrl(subtitleUrl, lanIp);
         boolean stremioReceiver = !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(session));
+        // Stremio's receiver applies the delay itself (sendSubtitle); for Google's the server does.
+        String subtitle = MediaUrls.subtitleUrl(subtitleUrl, lanIp, stremioReceiver ? 0 : subtitleDelayMs);
 
         MediaInfo current = client.getMediaInfo();
         if (current != null && castUrl.equals(current.getContentId())) {
@@ -530,8 +531,16 @@ public class CastActivity extends Activity {
      * it: {@code {type: "TEXT", subtype: "SUBTITLES", trackContentId, offset}} (offset in ms).
      */
     private void sendSubtitle(CastSession session, String url) {
-        if (url == null) return;
         try {
+            if (url == null) {
+                // The receiver keeps the last stream's subtitles. A message without a link clears
+                // them when its offset equals the current one: the first sets offset 0, the second
+                // clears.
+                String clear = new JSONObject().put("type", "TEXT").put("subtype", "SUBTITLES").put("offset", 0).toString();
+                session.sendMessage(MEDIA_NAMESPACE, clear);
+                session.sendMessage(MEDIA_NAMESPACE, clear);
+                return;
+            }
             JSONObject message = new JSONObject()
                     .put("type", "TEXT")
                     .put("subtype", "SUBTITLES")

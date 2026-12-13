@@ -73,8 +73,11 @@ public final class StremioPlayer {
             if (!(type instanceof Enum) || !"TEXT".equals(((Enum<?>) type).name())) return;
             String id = string(track, "id");
             String url = uriString(track);
-            if (url == null && id != null) url = adapter.subtitleLinks.get(id);
-            long delay = adapter.subtitle == null ? 0 : adapter.subtitle.delayMs;
+            // ExoPlayer selects addon subtitles by id, without the link; embedded ones keep their own.
+            if (url == null && id != null && !Boolean.TRUE.equals(value(track, "embedded"))) {
+                url = adapter.subtitleLinks.get(id);
+            }
+            long delay = adapter.subtitleDelayMs;
             if (url == null) {
                 // A subtitle inside the video file: the Chromecast cannot be sent it.
                 adapter.subtitle = null;
@@ -93,6 +96,8 @@ public final class StremioPlayer {
         try {
             if (player == null) return;
             Adapter adapter = Adapter.of(player);
+            // Stremio sets the delay before it selects the subtitle, too.
+            adapter.subtitleDelayMs = delayMs;
             Subtitle s = adapter.subtitle;
             if (s != null) adapter.subtitle = new Subtitle(s.url, s.label, s.language, delayMs);
         } catch (Throwable t) {
@@ -100,7 +105,7 @@ public final class StremioPlayer {
         }
     }
 
-    /** Start of {@code stop()} and {@code release()}. */
+    /** Start of {@code release()}. (Not stop(): libVLC's stop() only pauses.) */
     public static void onStop(Object player) {
         if (player == null) return;
         Adapter adapter = Adapter.existing(player);
@@ -108,6 +113,7 @@ public final class StremioPlayer {
             adapter.released = true;
             // Stremio sets the subtitles of the next stream again, before or after loading it.
             adapter.subtitle = null;
+            adapter.subtitleDelayMs = 0;
             adapter.subtitleLinks.clear();
         }
         CastButton.onStreamEnded(player);
@@ -191,6 +197,7 @@ public final class StremioPlayer {
         private final WeakReference<Object> player;
         final Map<String, String> subtitleLinks = new java.util.concurrent.ConcurrentHashMap<>();
         volatile Subtitle subtitle;
+        volatile long subtitleDelayMs;
         volatile boolean released;
 
         private Adapter(Object player) {

@@ -22,10 +22,13 @@ public class MediaUrlsTest {
     @Test
     public void servesSubtitlesThroughThePhone() {
         assertEquals("http://192.168.1.23:11470/subtitles.vtt?from=https%3A%2F%2Fsubs.example.com%2Fa+b.srt",
-                MediaUrls.subtitleUrl("https://subs.example.com/a b.srt", IP));
+                MediaUrls.subtitleUrl("https://subs.example.com/a b.srt", IP, 0));
         assertEquals("http://192.168.1.23:11470/subtitles.vtt?from=x",
-                MediaUrls.subtitleUrl("http://127.0.0.1:11470/subtitles.vtt?from=x", IP));
-        assertEquals(null, MediaUrls.subtitleUrl("https://subs.example.com/a.srt", null));
+                MediaUrls.subtitleUrl("http://127.0.0.1:11470/subtitles.vtt?from=x", IP, 0));
+        // Stremio's player gets SRT links from its server; the Chromecast needs the WebVTT route.
+        assertEquals("http://192.168.1.23:11470/subtitles.vtt?from=x&offset=-500",
+                MediaUrls.subtitleUrl("http://127.0.0.1:11470/subtitles.srt?from=x", IP, -500));
+        assertEquals(null, MediaUrls.subtitleUrl("https://subs.example.com/a.srt", null, 0));
     }
 
     @Test

@@ -60,17 +60,18 @@ Unit tests: `./gradlew :extensions:extension:testDebugUnitTest`.
 1. The bytecode hook finds Stremio's external player contract by its strings (`return_result`,
    `startfrom`, `position`, `video/*`) and passes every intent it returns through `CastHook.wrap`.
    The external player intent becomes an intent for `CastActivity`; others are left alone.
-2. A cast button over Stremio's own player. `CastButton` is registered from the app's Application
-   class (found through the manifest) and puts a button over the player's activity while a stream
-   plays. `StremioPlayerHooks` finds Stremio's player interface, which its ExoPlayer, libVLC, mpv and
-   YouTube engines implement, by what R8 cannot rename: the track class's `Track(type=…)` string (which
-   also names its fields), the `(Uri, long)` load signature, the media3-style method names, and the
-   mpv/libVLC calls that tell seek from subtitle delay. It hooks the start of load, track selection,
-   the subtitle list, subtitle delay, stop and release in each engine, and hands the obfuscated names
-   to `StremioPlayer` through `CastConfig.stremioPlayer()`. A tap pauses the player and opens
-   `CastActivity` at its position, with the subtitle the player shows (addon subtitles; embedded ones
-   cannot be cast). Closing it moves the player to where casting stopped, and plays on if casting
-   stopped. If the interface is not found, the hooks fall back to libVLC and mpv native call sites.
+2. A cast button in Stremio's player control bar, after its external player button. Stremio draws
+   those icons with one composable (`jn.c` in 2.7.0); `ControlBarButtonHook` finds the call that
+   draws the external player icon (by its drawable id and the function's shape) and adds
+   `CastButton.compose(composer)` after it, which draws one more icon with the same function: the
+   patch's `streamiocast_cast` drawable, with `CastClick` as onClick (the patch gives `CastClick` the
+   app's `Function0` type). So the button looks, hides and lays out like Stremio's own and covers
+   nothing. The stream, position and subtitle come from `StremioPlayerHooks`, which finds Stremio's
+   player interface (its ExoPlayer, libVLC, mpv and YouTube engines implement it) by the track class's
+   `Track(type=…)` string and its signatures, and hooks load, track selection, the subtitle list,
+   subtitle delay, stop and release. A tap pauses the player and opens `CastActivity` at its
+   position, with the addon subtitle it shows (embedded ones cannot be cast). Closing it moves the
+   player to where casting stopped, and plays on if casting stopped.
 3. `CastActivity` shows a device picker (framework dialog, MediaRouter routes for the receiver),
    starts the Cast session, rewrites `127.0.0.1` to the phone's Wi-Fi address, loads the stream at the
    start position, stays open as a remote control and returns the position to Stremio. "Play on this

@@ -34,4 +34,12 @@ public final class CastConfig {
     public static String stremioPlayer() {
         return "";
     }
+
+    /**
+     * Stremio's icon-button function in its player control bar, as {@code class->method} (for
+     * example {@code jn->c}). The patch replaces it.
+     */
+    public static String barButton() {
+        return "";
+    }
 }
