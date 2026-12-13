@@ -1,3 +1,9 @@
+## [1.1.0-dev.4](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0-dev.3...v1.1.0-dev.4) (2026-12-13)
+
+### 🐛 Bug Fixes
+
+* Give the cast screen's controls room in landscape ([bbd0cf3](https://github.com/ZuricZ/streamio-cast/commit/bbd0cf3ae21bb1d0fd0a2004bb44862905700250))
+
 ## [1.1.0-dev.3](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0-dev.2...v1.1.0-dev.3) (2026-12-13)
 
 ### ✨ New Features
