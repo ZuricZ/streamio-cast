@@ -49,14 +49,26 @@ internal val castResourcesPatch = patch {
         val source = object {}.javaClass.getResourceAsStream("/stremio/cast/library-values.xml")
             ?: error("library-values.xml is missing from the patches file")
         readXml(source).use { values ->
-            resourceXml("res/values/streamiocast_cast.xml", copy = false).use { target ->
-                values.root.children.forEach { element ->
-                    val typeName = if (element.tag == "item") element.attribute("type") else element.tag
+            // The encoder reads the type of a values file from its name, so each type gets its own
+            // file, such as res/values/bools.xml. Opened with copy = false, a file adds to the app's
+            // resources of that type without reading them.
+            values.root.children
+                .groupBy { if (it.tag == "item") it.attribute("type") else it.tag }
+                .forEach { (typeName, elements) ->
                     val type = typeName?.let(ResourceType::fromValueOrNull) ?: return@forEach
-                    val name = element.attribute("name") ?: return@forEach
-                    if (!hasResourceId(type, name)) target.root.appendCopy(element)
+                    val missing = elements.filter { element ->
+                        element.attribute("name")?.let { !hasResourceId(type, it) } ?: false
+                    }
+                    if (missing.isEmpty()) return@forEach
+                    resourceXml("res/values/${typeName}s.xml", copy = false).use { target ->
+                        missing.forEach { element ->
+                            target.root.appendChild(element.tag) {
+                                element.attributeNames.forEach { setAttribute(it, element.attribute(it)!!) }
+                                text = element.text
+                            }
+                        }
+                    }
                 }
-            }
         }
     }
 }

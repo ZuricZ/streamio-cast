@@ -1,0 +1,50 @@
+package app.streamiocast.extension;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class MediaUrlsTest {
+    private static final String IP = "192.168.1.23";
+
+    @Test
+    public void rewritesStremioServerUrls() {
+        assertEquals("http://192.168.1.23:11470/abc/0",
+                MediaUrls.rewriteLoopback("http://127.0.0.1:11470/abc/0", IP));
+        assertEquals("http://192.168.1.23:11470/subtitles.vtt?from=x",
+                MediaUrls.rewriteLoopback("http://localhost:11470/subtitles.vtt?from=x", IP));
+        assertEquals("http://192.168.1.23/x", MediaUrls.rewriteLoopback("http://LOCALHOST/x", IP));
+        assertEquals("http://user@192.168.1.23:11470/x", MediaUrls.rewriteLoopback("http://user@127.0.0.1:11470/x", IP));
+    }
+
+    @Test
+    public void keepsOtherUrls() {
+        String debrid = "https://download.example.com/dl/127.0.0.1/file.mkv";
+        assertEquals(debrid, MediaUrls.rewriteLoopback(debrid, IP));
+        assertEquals("http://127.0.0.10/x", MediaUrls.rewriteLoopback("http://127.0.0.10/x", IP));
+        assertEquals("http://127.0.0.1/x", MediaUrls.rewriteLoopback("http://127.0.0.1/x", null));
+        assertEquals("not a url", MediaUrls.rewriteLoopback("not a url", IP));
+    }
+
+    @Test
+    public void detectsLoopback() {
+        assertTrue(MediaUrls.isLoopback("http://127.0.0.1:11470/abc/0"));
+        assertTrue(MediaUrls.isLoopback("http://localhost/abc"));
+        assertFalse(MediaUrls.isLoopback("https://example.com/127.0.0.1"));
+        assertFalse(MediaUrls.isLoopback(null));
+    }
+
+    @Test
+    public void guessesContentTypes() {
+        assertEquals("application/x-mpegurl", MediaUrls.guessContentType("http://h/x/master.m3u8?token=1"));
+        assertEquals("application/x-mpegurl", MediaUrls.guessContentType("http://127.0.0.1:11470/hlsv2/abc/master"));
+        assertEquals("application/dash+xml", MediaUrls.guessContentType("https://h/manifest.mpd"));
+        assertEquals("video/webm", MediaUrls.guessContentType("https://h/a.webm"));
+        assertEquals("video/x-matroska", MediaUrls.guessContentType("https://h/a.MKV#t=1"));
+        assertEquals("video/mp4", MediaUrls.guessContentType("https://h/a.mp4"));
+        // Torrent streams have no extension.
+        assertEquals("video/mp4", MediaUrls.guessContentType("http://127.0.0.1:11470/abc/0"));
+    }
+}
