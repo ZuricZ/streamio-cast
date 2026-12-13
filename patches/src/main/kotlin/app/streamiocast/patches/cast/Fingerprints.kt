@@ -38,3 +38,10 @@ internal object CastConfigMpvLibClassFingerprint : Fingerprint(
     returnType = "Ljava/lang/String;",
     parameters = listOf(),
 )
+
+internal object CastConfigStremioPlayerFingerprint : Fingerprint(
+    definingClass = EXTENSION_CAST_CONFIG,
+    name = "stremioPlayer",
+    returnType = "Ljava/lang/String;",
+    parameters = listOf(),
+)

@@ -152,6 +152,13 @@ public final class CastButton {
                 .setData(uri)
                 .putExtra(CastHook.EXTRA_POSITION_MS, Math.max(0, position))
                 .putExtra(CastHook.EXTRA_FROM_PLAYER, true);
+        StremioPlayer.Subtitle subtitle = p == null ? null : p.subtitle();
+        if (subtitle != null) {
+            intent.putExtra(CastHook.EXTRA_SUBTITLE_URL, subtitle.url)
+                    .putExtra(CastHook.EXTRA_SUBTITLE_LABEL, subtitle.label)
+                    .putExtra(CastHook.EXTRA_SUBTITLE_LANGUAGE, subtitle.language)
+                    .putExtra(CastHook.EXTRA_SUBTITLE_DELAY_MS, subtitle.delayMs);
+        }
         activity.startActivity(intent);
     }
 

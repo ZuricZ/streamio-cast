@@ -33,8 +33,8 @@ internal const val EXTENSION_PLAYER_HOOK = "L$EXTENSION_PACKAGE/PlayerHook;"
  *   - libVLC: MediaPlayer.nativeSetMedia / nativeNewFromMedia (a stream starts), nativeStop /
  *     nativeRelease (it ends);
  *   - mpv: MPVLib.command (with "loadfile" a stream starts, with "stop" it ends) and destroy.
- * Which player library Stremio 2.7.0 uses has not been checked on the real APK, so each hook applies
- * only if its library is there, and the log says which were found.
+ * These library hooks are the fallback: in Stremio 2.7.0, [StremioPlayerHooks] hooks the app's own
+ * player interface instead, which covers its ExoPlayer, libVLC and mpv engines.
  */
 internal object PlayerButtonHooks {
     private val logger = Logger.getLogger(PlayerButtonHooks::class.java.name)
@@ -49,9 +49,22 @@ internal object PlayerButtonHooks {
         val hook: String,
     )
 
-    /** @return The mpv binding class name if mpv was hooked, for CastConfig.mpvLibClass(). */
-    fun apply(appTypes: Set<String>): String? {
+    /** What [apply] hooked, for CastConfig. */
+    class Result(
+        /** The mpv binding class name if mpv was hooked through its library, for mpvLibClass(). */
+        val mpvLibClass: String?,
+        /** Names of Stremio's player interface if it was hooked, for stremioPlayer(). */
+        val stremioPlayer: String?,
+    )
+
+    fun apply(appTypes: Set<String>): Result {
         val applicationHooked = hookApplication()
+        if (!applicationHooked) {
+            logger.warning("Cast button: no Application class in the manifest, so no button in the player")
+            return Result(null, null)
+        }
+        // Stremio's own player interface covers all its engines; the library hooks are a fallback.
+        StremioPlayerHooks.apply(appTypes)?.let { return Result(null, it) }
 
         var mpvClass: String? = null
         var vlc = false
@@ -105,7 +118,6 @@ internal object PlayerButtonHooks {
             "mpv ($mpvSites call sites)".takeIf { mpvSites > 0 },
         )
         when {
-            !applicationHooked -> logger.warning("Cast button: no Application class in the manifest, so no button in the player")
             players.isEmpty() -> logger.warning(
                 "Cast button: no supported player library found (libVLC, mpv)" +
                     (if (media3) "; the app uses media3 ExoPlayer, which is not supported yet" else "") +
@@ -114,7 +126,7 @@ internal object PlayerButtonHooks {
             else -> logger.info("Cast button: hooked ${players.joinToString()}" + if (media3) " (media3 ExoPlayer is also present, not hooked)" else "")
         }
         if (vlc && vlcSites == 0) logger.warning("Cast button: libVLC is present but no nativeSetMedia call site was hooked")
-        return mpvClass?.takeIf { mpvSites > 0 }?.let { it.substring(1, it.length - 1).replace('/', '.') }
+        return Result(mpvClass?.takeIf { mpvSites > 0 }?.let { it.substring(1, it.length - 1).replace('/', '.') }, null)
     }
 
     private fun hookApplication(): Boolean {

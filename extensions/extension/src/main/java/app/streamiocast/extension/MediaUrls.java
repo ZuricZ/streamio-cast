@@ -34,6 +34,24 @@ public final class MediaUrls {
     }
 
     /**
+     * The Chromecast loads subtitles with fetch(), so they need CORS headers, and Stremio's receiver
+     * parses SRT-like text. Stremio's server on the phone serves any subtitle that way at
+     * {@code /subtitles.vtt?from=<url>} (and links already on that server only need their host
+     * rewritten).
+     *
+     * @return A subtitle url the Chromecast can load, or null without a LAN address.
+     */
+    public static String subtitleUrl(String url, String lanIp) {
+        if (url == null || lanIp == null) return null;
+        if (isLoopback(url)) return rewriteLoopback(url, lanIp);
+        try {
+            return "http://" + lanIp + ":11470/subtitles.vtt?from=" + java.net.URLEncoder.encode(url, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
      * @return Whether the url points at the phone itself (127.0.0.1, localhost, 0.0.0.0 or [::1]).
      */
     public static boolean isLoopback(String url) {

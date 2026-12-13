@@ -26,4 +26,12 @@ public final class CastConfig {
     public static String mpvLibClass() {
         return "";
     }
+
+    /**
+     * The obfuscated names of Stremio's player interface and track class (see {@link StremioPlayer}),
+     * or "" if the patch did not find them. The patch replaces it.
+     */
+    public static String stremioPlayer() {
+        return "";
+    }
 }

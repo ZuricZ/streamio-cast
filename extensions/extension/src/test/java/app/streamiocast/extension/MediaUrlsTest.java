@@ -20,6 +20,24 @@ public class MediaUrlsTest {
     }
 
     @Test
+    public void servesSubtitlesThroughThePhone() {
+        assertEquals("http://192.168.1.23:11470/subtitles.vtt?from=https%3A%2F%2Fsubs.example.com%2Fa+b.srt",
+                MediaUrls.subtitleUrl("https://subs.example.com/a b.srt", IP));
+        assertEquals("http://192.168.1.23:11470/subtitles.vtt?from=x",
+                MediaUrls.subtitleUrl("http://127.0.0.1:11470/subtitles.vtt?from=x", IP));
+        assertEquals(null, MediaUrls.subtitleUrl("https://subs.example.com/a.srt", null));
+    }
+
+    @Test
+    public void readsPlayerNames() {
+        java.util.Map<String, String> map = new java.util.HashMap<>();
+        StremioPlayer.parseInto(map, "load=Y;seek=O;;bad;play=");
+        assertEquals("Y", map.get("load"));
+        assertEquals("O", map.get("seek"));
+        assertEquals(2, map.size());
+    }
+
+    @Test
     public void keepsOtherUrls() {
         String debrid = "https://download.example.com/dl/127.0.0.1/file.mkv";
         assertEquals(debrid, MediaUrls.rewriteLoopback(debrid, IP));

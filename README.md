@@ -61,18 +61,22 @@ Unit tests: `./gradlew :extensions:extension:testDebugUnitTest`.
    `startfrom`, `position`, `video/*`) and passes every intent it returns through `CastHook.wrap`.
    The external player intent becomes an intent for `CastActivity`; others are left alone.
 2. A cast button over Stremio's own player. `CastButton` is registered from the app's Application
-   class (found through the manifest) and puts a button over the player's activity while a player
-   library reports a stream. The hooks sit at call sites of the libraries' native methods, whose
-   names R8 keeps for JNI: libVLC (`MediaPlayer.nativeSetMedia`/`nativeNewFromMedia` start a stream,
-   `nativeStop`/`nativeRelease` end it; the URL comes from `Media.nativeGetMrl`) and mpv
-   (`MPVLib.command` with `loadfile`/`stop`, and `destroy`). A tap pauses the player and opens
-   `CastActivity` at its position; closing it moves the player to where casting stopped, and plays
-   on if casting stopped. The patch log says which libraries it hooked. media3 ExoPlayer is not
-   supported yet: it has no native methods to anchor on, so it needs the real APK.
+   class (found through the manifest) and puts a button over the player's activity while a stream
+   plays. `StremioPlayerHooks` finds Stremio's player interface, which its ExoPlayer, libVLC, mpv and
+   YouTube engines implement, by what R8 cannot rename: the track class's `Track(type=…)` string (which
+   also names its fields), the `(Uri, long)` load signature, the media3-style method names, and the
+   mpv/libVLC calls that tell seek from subtitle delay. It hooks the start of load, track selection,
+   the subtitle list, subtitle delay, stop and release in each engine, and hands the obfuscated names
+   to `StremioPlayer` through `CastConfig.stremioPlayer()`. A tap pauses the player and opens
+   `CastActivity` at its position, with the subtitle the player shows (addon subtitles; embedded ones
+   cannot be cast). Closing it moves the player to where casting stopped, and plays on if casting
+   stopped. If the interface is not found, the hooks fall back to libVLC and mpv native call sites.
 3. `CastActivity` shows a device picker (framework dialog, MediaRouter routes for the receiver),
    starts the Cast session, rewrites `127.0.0.1` to the phone's Wi-Fi address, loads the stream at the
    start position, stays open as a remote control and returns the position to Stremio. "Play on this
-   phone" opens the external player Stremio would have opened. If Stremio's receiver does not start
+   phone" opens the external player Stremio would have opened. A subtitle goes through the phone's
+   Stremio server (`/subtitles.vtt?from=…`, which converts it and sends CORS headers): to Stremio's
+   receiver as a message after the load, to Google's as a text track. If Stremio's receiver does not start
    or cannot play, it retries once with Google's Default Media Receiver, for that cast. When the
    device reports that it does not know Stremio's receiver, the default one is remembered; a "Use
    Stremio's receiver again" button undoes that.

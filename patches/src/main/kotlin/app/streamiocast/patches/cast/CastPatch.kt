@@ -94,8 +94,9 @@ val castPatch = patch(
         CastConfigReceiverIdFingerprint.method.returnEarly(receiverId!!)
 
         // 3. The cast button over Stremio's player.
-        val mpvLibClass = PlayerButtonHooks.apply(appClasses)
-        CastConfigMpvLibClassFingerprint.method.returnEarly(mpvLibClass.orEmpty())
+        val player = PlayerButtonHooks.apply(appClasses)
+        CastConfigMpvLibClassFingerprint.method.returnEarly(player.mpvLibClass.orEmpty())
+        CastConfigStremioPlayerFingerprint.method.returnEarly(player.stremioPlayer.orEmpty())
 
         // 4. Members that extension code needs in app classes that R8 shrank (see SharedClasses).
         val shared = SharedClasses.fix(appClasses, EXTENSION_RESOURCE)

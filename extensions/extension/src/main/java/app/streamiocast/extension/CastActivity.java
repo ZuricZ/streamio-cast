@@ -30,11 +30,15 @@ import com.google.android.gms.cast.MediaLoadRequestData;
 import com.google.android.gms.cast.MediaMetadata;
 import com.google.android.gms.cast.MediaSeekOptions;
 import com.google.android.gms.cast.MediaStatus;
+import com.google.android.gms.cast.MediaTrack;
 import com.google.android.gms.cast.framework.CastContext;
 import com.google.android.gms.cast.framework.CastSession;
 import com.google.android.gms.cast.framework.SessionManager;
 import com.google.android.gms.cast.framework.SessionManagerListener;
 import com.google.android.gms.cast.framework.media.RemoteMediaClient;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -51,6 +55,8 @@ import java.util.concurrent.Executors;
  */
 public class CastActivity extends Activity {
     private static final long SEEK_STEP_MS = 30_000;
+    private static final long SUBTITLE_TRACK_ID = 1;
+    private static final String MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media";
     private static final int REQUEST_PHONE_PLAYER = 1;
 
     /** Shared by all launches, so a launch does not leave a thread behind. */
@@ -63,6 +69,11 @@ public class CastActivity extends Activity {
     private Intent originalIntent;
     /** Opened by the cast button over Stremio's player. */
     private boolean fromPlayer;
+    /** Subtitle that Stremio's player showed, with a link; null for none. */
+    private String subtitleUrl;
+    private String subtitleLabel;
+    private String subtitleLanguage;
+    private long subtitleDelayMs;
 
     private CastContext castContext;
     private MediaRouter router;
@@ -210,6 +221,10 @@ public class CastActivity extends Activity {
         lastPositionMs = startPositionMs;
         originalIntent = intent.getParcelableExtra(CastHook.EXTRA_ORIGINAL_INTENT);
         fromPlayer = intent.getBooleanExtra(CastHook.EXTRA_FROM_PLAYER, false);
+        subtitleUrl = intent.getStringExtra(CastHook.EXTRA_SUBTITLE_URL);
+        subtitleLabel = intent.getStringExtra(CastHook.EXTRA_SUBTITLE_LABEL);
+        subtitleLanguage = intent.getStringExtra(CastHook.EXTRA_SUBTITLE_LANGUAGE);
+        subtitleDelayMs = intent.getLongExtra(CastHook.EXTRA_SUBTITLE_DELAY_MS, 0);
 
         if (streamUri == null) {
             finish();
@@ -457,30 +472,48 @@ public class CastActivity extends Activity {
         loadedSessionId = sessionId;
         playbackErrorShown = false;
 
+        String subtitle = MediaUrls.subtitleUrl(subtitleUrl, lanIp);
+        boolean stremioReceiver = !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(session));
+
         MediaInfo current = client.getMediaInfo();
         if (current != null && castUrl.equals(current.getContentId())) {
             client.play();
+            if (stremioReceiver) sendSubtitle(session, subtitle);
             setStatus("Playing.");
             return;
         }
 
         MediaMetadata metadata = new MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE);
         metadata.putString(MediaMetadata.KEY_TITLE, MediaUrls.titleFrom(streamUri));
-        MediaInfo info = new MediaInfo.Builder(castUrl)
+        MediaInfo.Builder infoBuilder = new MediaInfo.Builder(castUrl)
                 .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
                 .setContentType(MediaUrls.guessContentType(castUrl))
-                .setMetadata(metadata)
-                .build();
-        MediaLoadRequestData request = new MediaLoadRequestData.Builder()
-                .setMediaInfo(info)
+                .setMetadata(metadata);
+        MediaLoadRequestData.Builder requestBuilder = new MediaLoadRequestData.Builder()
                 .setAutoplay(true)
-                .setCurrentTime(lastPositionMs)
-                .build();
+                .setCurrentTime(lastPositionMs);
+        // Google's receiver shows a standard text track. Stremio's reads subtitles from a message
+        // after the load (sendSubtitle): for plain video it ignores the tracks of the load request.
+        if (subtitle != null && !stremioReceiver) {
+            MediaTrack track = new MediaTrack.Builder(SUBTITLE_TRACK_ID, MediaTrack.TYPE_TEXT)
+                    .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
+                    .setContentId(subtitle)
+                    .setContentType("text/vtt")
+                    .setName(subtitleLabel)
+                    .setLanguage(subtitleLanguage)
+                    .build();
+            List<MediaTrack> tracks = new ArrayList<>();
+            tracks.add(track);
+            infoBuilder.setMediaTracks(tracks);
+            requestBuilder.setActiveTrackIds(new long[]{SUBTITLE_TRACK_ID});
+        }
+        MediaLoadRequestData request = requestBuilder.setMediaInfo(infoBuilder.build()).build();
 
         Log.i(CastHook.TAG, "Loading " + castUrl + " at " + lastPositionMs + " ms");
         setStatus("Loading…");
         client.load(request).setResultCallback(result -> {
             if (result.getStatus().isSuccess()) {
+                if (stremioReceiver) sendSubtitle(session, subtitle);
                 setStatus("Playing.");
             } else {
                 String reason = CastStatusCodes.getStatusCodeString(result.getStatus().getStatusCode());
@@ -490,6 +523,27 @@ public class CastActivity extends Activity {
                 showError("The Cast device could not load the stream (" + reason + ").");
             }
         });
+    }
+
+    /**
+     * Stremio's receiver loads subtitles from a message on the media namespace, as Stremio 1.x sent
+     * it: {@code {type: "TEXT", subtype: "SUBTITLES", trackContentId, offset}} (offset in ms).
+     */
+    private void sendSubtitle(CastSession session, String url) {
+        if (url == null) return;
+        try {
+            JSONObject message = new JSONObject()
+                    .put("type", "TEXT")
+                    .put("subtype", "SUBTITLES")
+                    .put("trackContentId", url)
+                    .put("offset", subtitleDelayMs);
+            Log.i(CastHook.TAG, "Subtitles " + url + " with offset " + subtitleDelayMs + " ms");
+            session.sendMessage(MEDIA_NAMESPACE, message.toString()).setResultCallback(status -> {
+                if (!status.isSuccess()) Log.w(CastHook.TAG, "Subtitle message failed: " + status);
+            });
+        } catch (JSONException | RuntimeException e) {
+            Log.w(CastHook.TAG, "Subtitle message failed", e);
+        }
     }
 
     private RemoteMediaClient client() {
