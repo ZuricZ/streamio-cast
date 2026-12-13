@@ -74,7 +74,9 @@ Unit tests: `./gradlew :extensions:extension:testDebugUnitTest`.
    player to where casting stopped, and plays on if casting stopped.
 3. `CastActivity` shows a device picker (framework dialog, MediaRouter routes for the receiver),
    starts the Cast session, rewrites `127.0.0.1` to the phone's Wi-Fi address, loads the stream at the
-   start position, stays open as a remote control and returns the position to Stremio. "Play on this
+   start position, stays open as a remote control laid out like Stremio's player (back, title, cast
+   icon; skip back/forward by 10 s, play/pause; seek bar; Stremio's icons and font) and returns the
+   position to Stremio. "Play on this
    phone" opens the external player Stremio would have opened. A subtitle goes through the phone's
    Stremio server (`/subtitles.vtt?from=…`, which converts it and sends CORS headers): to Stremio's
    receiver as a message after the load, to Google's as a text track. If Stremio's receiver does not start

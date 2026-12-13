@@ -28,7 +28,7 @@ internal val castResourcesPatch = patch {
             application.appendChild("activity") {
                 setAttribute("$NS_ANDROID:name", EXTENSION_CAST_ACTIVITY_NAME)
                 setAttribute("$NS_ANDROID:exported", "false")
-                setAttribute("$NS_ANDROID:theme", "@android:style/Theme.DeviceDefault.DayNight")
+                setAttribute("$NS_ANDROID:theme", "@android:style/Theme.DeviceDefault.NoActionBar")
                 setAttribute("$NS_ANDROID:label", "Cast")
                 setAttribute("$NS_ANDROID:configChanges", "orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden")
             }

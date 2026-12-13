@@ -55,6 +55,10 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
   scale (each shown when it applies), then always `R.drawable.external_player`. No cast button or icon exists in
   2.x. Stremio's icons are plain drawables (`subtitles`, `audio_tracks`, `speed`, `scale`, `external_player`,
   `tv`, ...).
+- Player look, for the cast screen (`CastRemoteView`): background near black, accent purple `#7B5BF5`, fonts
+  `plusjakartasans_bold`/`_medium`/`_regular`, drawables `play`, `pause`, `skip_back`, `skip_forward` (plain
+  rewind/forward triangles; Stremio writes the step next to them, as "10s"), `chevron_back`. Skip step is
+  `settings.getSeekTimeDuration()`, 10 s by default.
 - With "Play in external player" on and Stremio's "Run in the background" server setting off, Stremio shows
   "To play content in an external player without interruption, the server must run in the background" and opens
   its settings. That is Stremio's own dialog, not the patch's.
@@ -110,8 +114,11 @@ that `jn.c` call (found by the `external_player` drawable id and the function's 
 by reflection with the patch's `drawable/streamiocast_cast` icon and `CastClick` as onClick (`CastClick`'s
 placeholder interface is replaced with the app's `ji2` at patch time). The user wants the button like Stremio
 1.x had it: an icon among the player's own controls, nothing covered. Patch log on the real APK: "added to
-Stremio's control bar after the external player button (Ljn;->c, onClick Lji2;)". Not yet tried on the
-device: the button, subtitles.
+Stremio's control bar after the external player button (Ljn;->c, onClick Lji2;)".
+
+User report (2026-12-13): the button works. The user disliked the old cast screen (rows of plain buttons,
+"-30 s / +30 s"); it is now `CastRemoteView`, styled like Stremio's player, with a 10 s step and a dark theme.
+Not yet tried on the device: the new cast screen, subtitles.
 
 Done and checked without a device, against `testing/stremio-stand-in` (see README):
 - Patch "Cast to Chromecast" (`patches/.../cast/`), extension (`extensions/extension/`), resources.
