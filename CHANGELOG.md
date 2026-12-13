@@ -1,3 +1,9 @@
+## [1.1.0-dev.5](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0-dev.4...v1.1.0-dev.5) (2026-12-13)
+
+### ✨ New Features
+
+* Show Cast devices in a standard "Cast to" list ([773228d](https://github.com/ZuricZ/streamio-cast/commit/773228d73871aea917bd8b24ccb697e4bf1b9d2e))
+
 ## [1.1.0-dev.4](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0-dev.3...v1.1.0-dev.4) (2026-12-13)
 
 ### 🐛 Bug Fixes
