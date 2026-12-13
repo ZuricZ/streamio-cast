@@ -1,0 +1,24 @@
+package app.streamiocast.extension;
+
+/**
+ * Values that patches replace at patch time.
+ */
+@SuppressWarnings("unused")
+public final class CastConfig {
+    /** Stremio's own receiver, used by Stremio 1.x. */
+    public static final String STREMIO_RECEIVER = "C0CAF481";
+
+    /** Google's Default Media Receiver. */
+    public static final String DEFAULT_MEDIA_RECEIVER = "CC1AD845";
+
+    private CastConfig() {
+    }
+
+    /**
+     * The Cast receiver application id. The "Cast to Chromecast" patch replaces the return value
+     * with its "Receiver app ID" option.
+     */
+    public static String receiverId() {
+        return STREMIO_RECEIVER;
+    }
+}
