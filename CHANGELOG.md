@@ -1,3 +1,16 @@
+## [1.1.0](https://github.com/ZuricZ/streamio-cast/compare/v1.0.0...v1.1.0) (2026-12-13)
+
+### ✨ New Features
+
+* Cast button and subtitles for all of Stremio's player engines ([d0def83](https://github.com/ZuricZ/streamio-cast/commit/d0def83b089c31f6b4726796fe8a47e9005459c2))
+* Make the cast screen look like Stremio's player ([cf70239](https://github.com/ZuricZ/streamio-cast/commit/cf70239f66126066894b402f63b40483a1831db8))
+* Show Cast devices in a standard "Cast to" list ([773228d](https://github.com/ZuricZ/streamio-cast/commit/773228d73871aea917bd8b24ccb697e4bf1b9d2e))
+
+### 🐛 Bug Fixes
+
+* Give the cast screen's controls room in landscape ([bbd0cf3](https://github.com/ZuricZ/streamio-cast/commit/bbd0cf3ae21bb1d0fd0a2004bb44862905700250))
+* Put the cast button in Stremio's control bar instead of over it ([bb73654](https://github.com/ZuricZ/streamio-cast/commit/bb73654370d65f9fcab276b7b20595e6fe0cfa9d))
+
 ## [1.1.0-dev.5](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0-dev.4...v1.1.0-dev.5) (2026-12-13)
 
 ### ✨ New Features
