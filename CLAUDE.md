@@ -72,6 +72,36 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 5. Extension `CastActivity` with a debrid (HTTPS) stream first, then a torrent stream (127.0.0.1 rewrite), then subtitles.
 6. Resource patch for the library resources; test on a clean install.
 
+## Status (2026-12-13)
+
+Done and checked without a device, against `testing/stremio-stand-in` (see README):
+- Patch "Cast to Chromecast" (`patches/.../cast/`), extension (`extensions/extension/`), resources.
+- `./gradlew :patches:patchApk` applies it to the stand-in, as an APK or an `.apkm` bundle (merged by the
+  patcher's own `ApkMerger`, so APKEditor is likely not needed), and the SDK DEX verifier and class hierarchy
+  check pass. Manifest, added resources and the hooked bytecode were inspected in the output.
+- Unit tests for the URL helpers pass.
+
+Not yet checked (needs a phone, a Chromecast and the real APK):
+- Step 1 on a device: whether current firmware still runs the v2 receiver `C0CAF481`.
+- The fingerprint on the real Stremio 2.7.0 `e7.createIntent` (the stand-in mimics it).
+- Runtime: the R field remap, CastContext and MediaRouter with the remapped resources, the device picker,
+  `127.0.0.1` streams over Wi-Fi, and what Stremio does with the result (`position` and `duration` extras,
+  RESULT_OK).
+- Classes the extension shares with Stremio (AndroidX, GMS): the app's class wins and gets the extension's
+  missing methods. Version mismatches only show at runtime.
+
+Findings while building it:
+- Morphe merges an extension's classes; an app class of the same name wins (`ClassMerger`). Library R classes
+  come with the extension, and library code reads them with `sget` (no inlined ids), so remapping the fields at
+  runtime works. R fields in the extension are not final.
+- `resourceId()` only knows the input APK's resources, not ones a patch adds, so ids cannot be fixed at patch time.
+- The resource encoder takes the type of a values file from its name: write `res/values/strings.xml`,
+  `bools.xml` and so on, not one mixed file ("Undefined entry name").
+- On the stand-in, R8 inlined `createIntent` into its caller until a keep rule stopped it. If a future Stremio
+  build inlines it the same way, the fingerprint will not match.
+- Subtitles are not wired yet: the hook only gets the stream uri and position.
+- The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
+
 ## References
 
 - Morphe patches template: https://github.com/MorpheApp/morphe-patches-template

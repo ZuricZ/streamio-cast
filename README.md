@@ -27,6 +27,11 @@ Click the button below, or manually add this repo url to Morphe Manager: https:/
 - `patches/`: the patches (Kotlin, Morphe patcher API). Target app in `patches/.../shared/Constants.kt`.
 - `extensions/extension/`: code merged into the patched app (the Cast hook and `CastActivity` go here).
 - `receiver-test/`: throwaway sender app to test the Cast receiver ID (step 1). Not part of the patches.
+- `testing/stremio-stand-in/`: a small R8-minified app whose external player contract builds the same
+  intent as Stremio 2.7.0, to test the patch without Stremio. Package `com.stremio.one.standin`, so it
+  installs next to Stremio.
+- `scripts/extract_library_values.py`: regenerates `patches/src/main/resources/stremio/cast/library-values.xml`
+  from the library AARs after a library update.
 
 ## Development
 
@@ -37,6 +42,29 @@ Requires a JDK (17 or newer) and the Android SDK (`ANDROID_HOME`). Build the pat
 ```
 
 The output is `patches/build/libs/patches-*.mpp`. Apply it with Morphe Desktop or Morphe Manager.
+
+To patch an APK or an APKMirror bundle directly and verify the DEX files with the SDK tools:
+
+```
+./gradlew :patches:patchApk -PpatchApkInput=/abs/path/stremio.apkm -PpatchApkOutput=/abs/path/out-unsigned.apk
+apksigner sign --ks <keystore> --out stremio-cast.apk /abs/path/out-unsigned.apk
+```
+
+Unit tests: `./gradlew :extensions:extension:testDebugUnitTest`.
+
+### How the patch works
+
+1. The bytecode hook finds Stremio's external player contract by its strings (`return_result`,
+   `startfrom`, `position`, `video/*`) and passes every intent it returns through `CastHook.wrap`.
+   The external player intent becomes an intent for `CastActivity`; others are left alone.
+2. `CastActivity` shows a device picker (framework dialog, MediaRouter routes for the receiver),
+   starts the Cast session, rewrites `127.0.0.1` to the phone's Wi-Fi address, loads the stream at the
+   start position, stays open as a remote control and returns the position to Stremio. "Play on this
+   phone" opens the external player Stremio would have opened.
+3. Morphe merges extension code but not library resources. The resource patch adds the manifest
+   entries and the value resources of the Cast and MediaRouter libraries. The library R classes come with
+   the extension, so their ids are wrong in Stremio; `LibraryResources.remap` sets them to Stremio's ids
+   by name at runtime, before any Cast code runs. Library UI (layouts, drawables, styles) is not used.
 
 Based on [morphe-patches-template](https://github.com/MorpheApp/morphe-patches-template). Release
 workflow notes from the template:

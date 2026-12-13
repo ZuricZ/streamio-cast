@@ -2,15 +2,16 @@ plugins {
     id("com.android.application")
 }
 
-// A stand-in for Stremio 2.7.0 to test the patches without the real APK: same package name,
-// version and minSdk, and an external player contract that builds the same intent as Stremio's
-// (see CLAUDE.md). Release builds are minified with R8 so the names are obfuscated like Stremio's.
+// A stand-in for Stremio 2.7.0 to test the patches without the real APK: same version and minSdk,
+// and an external player contract that builds the same intent as Stremio's (see CLAUDE.md).
+// Release builds are minified with R8 so the names are obfuscated like Stremio's.
 android {
     namespace = "com.stremio.one"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.stremio.one"
+        // Its own package, so it installs next to Stremio. The patch does not depend on the package name.
+        applicationId = "com.stremio.one.standin"
         minSdk = 29
         targetSdk = 35
         versionCode = 20700000
