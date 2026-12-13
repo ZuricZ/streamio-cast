@@ -31,3 +31,10 @@ internal object LibraryResourcesRClassNamesFingerprint : Fingerprint(
     returnType = "Ljava/lang/String;",
     parameters = listOf(),
 )
+
+internal object CastConfigMpvLibClassFingerprint : Fingerprint(
+    definingClass = EXTENSION_CAST_CONFIG,
+    name = "mpvLibClass",
+    returnType = "Ljava/lang/String;",
+    parameters = listOf(),
+)

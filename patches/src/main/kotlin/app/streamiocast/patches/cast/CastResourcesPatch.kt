@@ -8,6 +8,9 @@ import app.morphe.patcher.resource.ResourceType
 
 private const val NS_ANDROID = "android"
 
+/** The app's Application class from the manifest, as a dex type, or null. Read by [castPatch]. */
+internal var applicationClassType: String? = null
+
 /**
  * Manifest entries and library resources for the Cast extension.
  */
@@ -15,6 +18,11 @@ internal val castResourcesPatch = patch {
     execute {
         resourceXml("AndroidManifest.xml").use { manifest ->
             val application = manifest.elements("application").first()
+            val packageName = manifest.root.attribute("package").orEmpty()
+            applicationClassType = application.attribute("$NS_ANDROID:name")?.let { name ->
+                val full = if (name.startsWith(".")) packageName + name else if ('.' !in name) "$packageName.$name" else name
+                "L" + full.replace('.', '/') + ";"
+            }
 
             application.appendChild("activity") {
                 setAttribute("$NS_ANDROID:name", EXTENSION_CAST_ACTIVITY_NAME)

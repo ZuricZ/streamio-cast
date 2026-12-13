@@ -21,4 +21,9 @@ public final class CastConfig {
     public static String receiverId() {
         return STREMIO_RECEIVER;
     }
+
+    /** The app's mpv binding class, such as is.xyz.mpv.MPVLib. The patch replaces it if it finds one. */
+    public static String mpvLibClass() {
+        return "";
+    }
 }

@@ -4,3 +4,7 @@
 -keepclassmembers class com.stremio.one.Contracts {
     public android.content.Intent createIntent(android.content.Context, java.lang.Object);
 }
+
+# The real libVLC and mpv bindings keep these names for their native code.
+-keep class org.videolan.libvlc.** { *; }
+-keep class is.xyz.mpv.** { *; }

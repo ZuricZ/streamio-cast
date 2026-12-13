@@ -28,7 +28,8 @@ Click the button below, or manually add this repo url to Morphe Manager: https:/
 - `extensions/extension/`: code merged into the patched app (the Cast hook and `CastActivity` go here).
 - `receiver-test/`: throwaway sender app to test the Cast receiver ID (step 1). Not part of the patches.
 - `testing/stremio-stand-in/`: a small R8-minified app whose external player contract builds the same
-  intent as Stremio 2.7.0, to test the patch without Stremio. Package `com.stremio.one.standin`, so it
+  intent as Stremio 2.7.0, with an in-app player on libVLC and mpv stubs (backed by a VideoView), to
+  test the patch without Stremio. Package `com.stremio.one.standin`, so it
   installs next to Stremio.
 - `scripts/extract_library_values.py` (run with the mediarouter, cast-framework, cast, base and basement AARs): regenerates `patches/src/main/resources/stremio/cast/library-values.xml`
   from the library AARs after a library update.
@@ -57,11 +58,25 @@ Unit tests: `./gradlew :extensions:extension:testDebugUnitTest`.
 1. The bytecode hook finds Stremio's external player contract by its strings (`return_result`,
    `startfrom`, `position`, `video/*`) and passes every intent it returns through `CastHook.wrap`.
    The external player intent becomes an intent for `CastActivity`; others are left alone.
-2. `CastActivity` shows a device picker (framework dialog, MediaRouter routes for the receiver),
+2. A cast button over Stremio's own player. `CastButton` is registered from the app's Application
+   class (found through the manifest) and puts a button over the resumed activity while a player
+   library reports a stream. The player libraries are found by the names their native code needs:
+   libVLC (`org.videolan.libvlc.MediaPlayer.setMedia`) and mpv (call sites of `MPVLib.command` with
+   `loadfile`). A tap pauses the player and opens `CastActivity` at its position; closing it moves
+   the player to where casting stopped. The patch log says which libraries it hooked. media3
+   ExoPlayer is not supported yet: its names are obfuscated, so it needs the real APK.
+3. `CastActivity` shows a device picker (framework dialog, MediaRouter routes for the receiver),
    starts the Cast session, rewrites `127.0.0.1` to the phone's Wi-Fi address, loads the stream at the
    start position, stays open as a remote control and returns the position to Stremio. "Play on this
-   phone" opens the external player Stremio would have opened.
-3. Morphe merges extension code but not library resources. The resource patch adds the manifest
+   phone" opens the external player Stremio would have opened. If Stremio's receiver does not start
+   or cannot play, it retries once with Google's Default Media Receiver; a receiver that the device
+   cannot run is remembered.
+4. Morphe drops an extension class when the app has one of the same name, and the app's copy is
+   shrunk by R8. So the extension build gives the bundled libraries' classes their own names
+   (`IconCompat` becomes `IconCompat$$sc`, same package), except Cast classes, R classes,
+   `android.support` and classes looked up by name. For what is left, `SharedClasses` adds missing
+   members to the app's class when its members are a subset of the extension's, and logs the rest.
+5. Morphe merges extension code but not library resources. The resource patch adds the manifest
    entries and the value resources of the Cast and MediaRouter libraries. The library R classes come with
    the extension, so their ids are wrong in Stremio; `LibraryResources.remap` sets them to Stremio's ids
    by name at runtime, before any Cast code runs. Library UI (layouts, drawables, styles) is not used.

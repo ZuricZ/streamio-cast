@@ -57,8 +57,8 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 
 1. **Bytecode patch**: at the start of `e7` case 2 (or on its returned intent), call an extension method, for example `CastHook.wrap(Intent original, Uri uri, long pos): Intent`. When casting is enabled, return an explicit intent to the extension's `CastActivity` carrying the uri and position; otherwise return the original intent. The user turns on "play in external player" in Stremio settings to use it.
 2. **Extension (Kotlin)**:
-   - `CastOptionsProvider` (receiver ID is a patch option: `C0CAF481`, or `CC1AD845` if Stremio's stops working;
-     there is no automatic fallback at runtime).
+   - `CastOptionsProvider` (receiver ID is a patch option, `C0CAF481` by default, with an automatic fallback to
+     `CC1AD845` at runtime; see `ReceiverChoice`).
    - `CastActivity`: device picker, then start the session, rewrite `127.0.0.1` to the LAN IP (use `ConnectivityManager`/`LinkProperties`; the `WifiManager` IP API is deprecated), `RemoteMediaClient.load(...)` with the position, then finish or show minimal controls.
    - Bundle `com.google.android.gms:play-services-cast-framework` and `androidx.mediarouter:mediarouter`.
 3. **Resource/manifest patch**: declare `CastActivity`, add `<meta-data android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME" android:value="...CastOptionsProvider"/>`, and inject the mediarouter/cast resources the libraries need. Morphe extensions merge code, not AAR resources. Minimize this by using a custom device picker (`MediaRouter` route list in a plain dialog) instead of `MediaRouteButton`/`MediaRouteChooserDialog`. Use `ResourcePatchContext.get(path, copy)` (arsclib layout differs from apktool).
@@ -88,11 +88,17 @@ Not yet checked (needs a phone, a Chromecast and the real APK):
 - Runtime: the R field remap, CastContext and MediaRouter with the remapped resources, the device picker,
   `127.0.0.1` streams over Wi-Fi, and what Stremio does with the result (`position` and `duration` extras,
   RESULT_OK).
-- Classes the extension shares with Stremio (AndroidX, GMS): the app's copy wins **and the extension's extra
-  members are dropped** (R8 has shrunk the app's copy). Extension code that calls one fails with
-  NoSuchMethodError when it runs. The patch logs these calls (`SharedClassCheck`, a WARNING plus one INFO line
-  per member). On the stand-in that is 42 members, mostly `IconCompat` and androidx.lifecycle, none on the Cast
-  path. Read the list for the real APK and test those paths.
+- Classes the extension shares with Stremio. Handled in two steps. (1) The extension build renames the bundled
+  library classes (`X` becomes `X$$sc` in the same package; see `extensions/extension/build.gradle.kts`), except
+  Cast, R, `android.support`, classes with native methods or reflection annotations, and names that appear as
+  strings. (2) `SharedClasses` in the patch adds missing members to the app's copy of what is left, when the app's
+  members are a subset of the extension's, and logs anything still missing (WARNING, INFO per member). On the
+  stand-in, nothing is left. Read the log for the real APK. Not tested at runtime: whether the renamed GMS
+  basement classes (DynamiteModule, GoogleApiAvailability) work next to Stremio's own copies.
+- The player cast button (`CastButton`, `PlayerHook`, `PlayerButtonHooks.kt`). Which player library Stremio 2.7.0
+  uses is not known. Hooked: libVLC and mpv, by the names their native code needs. If the log says "no supported
+  player library found" or names media3, the button needs a hook found in the real APK: the player screen's call
+  that starts a stream, calling `CastButton.onStream(uri, adapter)` and `onStreamEnded()`.
 
 Findings while building it:
 - Morphe merges an extension's classes; an app class of the same name wins (`ClassMerger`), whole: none of
@@ -106,6 +112,8 @@ Findings while building it:
 - On the stand-in, R8 inlined `createIntent` into its caller until a keep rule stopped it. If a future Stremio
   build inlines it the same way, the fingerprint will not match.
 - Subtitles are not wired yet: the hook only gets the stream uri and position.
+- The receiver falls back to `CC1AD845` by itself: once per cast after a load or playback error, and for good
+  (SharedPreferences `app.streamiocast.cast`) when the device reports APPLICATION_NOT_FOUND or NOT_RUNNING.
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
 
 ## References

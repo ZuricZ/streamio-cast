@@ -41,8 +41,8 @@ private val appClassesPatch = patch {
 @Suppress("unused")
 val castPatch = patch(
     name = "Cast to Chromecast",
-    description = "Casts videos to a Chromecast instead of opening an external player. " +
-        "Turn on \"Play in external player\" in Stremio's settings to use it.",
+    description = "Adds casting to a Chromecast: a cast button over Stremio's player, and a cast " +
+        "screen in place of the external player when \"Play in external player\" is on.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_STREMIO)
@@ -102,7 +102,11 @@ val castPatch = patch(
         }
         LibraryResourcesRClassNamesFingerprint.method.returnEarly(extensionRClasses.sorted().joinToString(","))
 
-        // 4. Warn about extension calls into app classes that lack the member (see SharedClassCheck).
-        SharedClassCheck.run(appClasses, EXTENSION_RESOURCE)
+        // 4. The cast button over Stremio's player.
+        val mpvLibClass = PlayerButtonHooks.apply(appClasses)
+        CastConfigMpvLibClassFingerprint.method.returnEarly(mpvLibClass.orEmpty())
+
+        // 5. Members that extension code needs in app classes that R8 shrank (see SharedClasses).
+        SharedClasses.fix(appClasses, EXTENSION_RESOURCE)
     }
 }

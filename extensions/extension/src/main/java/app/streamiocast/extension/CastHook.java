@@ -17,6 +17,8 @@ public final class CastHook {
     /** The stream uri is the intent data; these carry the rest. */
     static final String EXTRA_POSITION_MS = "app.streamiocast.POSITION_MS";
     static final String EXTRA_ORIGINAL_INTENT = "app.streamiocast.ORIGINAL_INTENT";
+    /** Opened by {@link CastButton} over Stremio's own player, not instead of an external player. */
+    static final String EXTRA_FROM_PLAYER = "app.streamiocast.FROM_PLAYER";
 
     private static volatile Context appContext;
 
@@ -54,6 +56,10 @@ public final class CastHook {
             Log.e(TAG, "wrap failed, using the original intent", t);
             return original;
         }
+    }
+
+    static boolean isOwnActivity(android.app.Activity activity) {
+        return activity instanceof CastActivity;
     }
 
     /**

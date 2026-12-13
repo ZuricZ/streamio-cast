@@ -61,6 +61,8 @@ public class CastActivity extends Activity {
     private Uri streamUri;
     private long startPositionMs;
     private Intent originalIntent;
+    /** Opened by the cast button over Stremio's player. */
+    private boolean fromPlayer;
 
     private CastContext castContext;
     private MediaRouter router;
@@ -72,6 +74,11 @@ public class CastActivity extends Activity {
 
     /** Session the stream was loaded on, so a resumed or second device loads it once. */
     private String loadedSessionId;
+    /** Route of the last session, to reconnect with the default receiver. */
+    private String lastRouteId;
+    /** Route to select once the current session has ended. */
+    private String reselectRouteId;
+    private boolean triedFallback;
     /** Whether the receiver's error for the current load was shown already. */
     private boolean playbackErrorShown;
     private RemoteMediaClient attachedClient;
@@ -117,6 +124,11 @@ public class CastActivity extends Activity {
         @Override
         public void onSessionStartFailed(CastSession session, int error) {
             Log.w(CastHook.TAG, "Session start failed: " + CastStatusCodes.getStatusCodeString(error));
+            // Remembered only when the device says it cannot run the receiver app.
+            boolean receiverMissing = error == CastStatusCodes.APPLICATION_NOT_FOUND
+                    || error == CastStatusCodes.APPLICATION_NOT_RUNNING;
+            if (error != CastStatusCodes.CANCELED
+                    && tryFallback(CastStatusCodes.getStatusCodeString(error), receiverMissing)) return;
             showError("Could not start casting (" + CastStatusCodes.getStatusCodeString(error) + ").");
         }
 
@@ -143,6 +155,13 @@ public class CastActivity extends Activity {
         @Override
         public void onSessionEnded(CastSession session, int error) {
             loadedSessionId = null;
+            if (reselectRouteId != null) {
+                String routeId = reselectRouteId;
+                reselectRouteId = null;
+                // Give MediaRouter a moment to unselect the old route.
+                main.postDelayed(() -> selectRoute(routeId), 500);
+                return;
+            }
             setStatus("Casting stopped. Tap Devices to cast again.");
         }
 
@@ -174,6 +193,7 @@ public class CastActivity extends Activity {
         startPositionMs = intent.getLongExtra(CastHook.EXTRA_POSITION_MS, 0);
         lastPositionMs = startPositionMs;
         originalIntent = intent.getParcelableExtra(CastHook.EXTRA_ORIGINAL_INTENT);
+        fromPlayer = intent.getBooleanExtra(CastHook.EXTRA_FROM_PLAYER, false);
 
         if (streamUri == null) {
             finish();
@@ -234,12 +254,7 @@ public class CastActivity extends Activity {
 
     private void showPicker() {
         if (isGone()) return;
-        if (router == null) {
-            router = MediaRouter.getInstance(this);
-            selector = new MediaRouteSelector.Builder()
-                    .addControlCategory(CastMediaControlIntent.categoryForCast(CastConfig.receiverId()))
-                    .build();
-        }
+        ensureRouter();
         router.addCallback(selector, routerCallback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN);
 
         if (pickerDialog == null) {
@@ -269,6 +284,15 @@ public class CastActivity extends Activity {
         setStatus("Pick a device.");
     }
 
+    private void ensureRouter() {
+        if (router == null) router = MediaRouter.getInstance(this);
+        if (selector == null) {
+            selector = new MediaRouteSelector.Builder()
+                    .addControlCategory(CastMediaControlIntent.categoryForCast(ReceiverChoice.current(this)))
+                    .build();
+        }
+    }
+
     private void refreshPicker() {
         if (pickerAdapter == null || router == null) return;
         pickerRoutes.clear();
@@ -291,7 +315,47 @@ public class CastActivity extends Activity {
         setStatus("Connecting to " + route.getName() + "…");
         // The Cast framework listens to MediaRouter and starts the session for the selected route,
         // ending the current one if there is one.
+        lastRouteId = route.getId();
         router.selectRoute(route);
+    }
+
+    private void selectRoute(String routeId) {
+        if (isGone()) return;
+        ensureRouter();
+        for (MediaRouter.RouteInfo route : router.getRoutes()) {
+            if (route.getId().equals(routeId)) {
+                setStatus("Connecting to " + route.getName() + "…");
+                router.selectRoute(route);
+                return;
+            }
+        }
+        showPicker();
+    }
+
+    /**
+     * Stremio's receiver did not start or could not play: switch to Google's Default Media
+     * Receiver, once. Returns whether it is retrying.
+     */
+    private boolean tryFallback(String reason, boolean remember) {
+        if (triedFallback || castContext == null || !ReceiverChoice.canFallBack(this)) return false;
+        triedFallback = true;
+        Log.w(CastHook.TAG, "Stremio's receiver failed (" + reason + "), switching to the Default Media Receiver");
+        ReceiverChoice.useFallback(this, remember);
+        setStatus("Stremio's receiver did not work (" + reason + "). Trying Google's receiver…");
+
+        ensureRouter();
+        String routeId = lastRouteId != null ? lastRouteId : router.getSelectedRoute().getId();
+        selector = null;
+        loadedSessionId = null;
+        castContext.setReceiverApplicationId(CastConfig.DEFAULT_MEDIA_RECEIVER);
+        CastSession session = castContext.getSessionManager().getCurrentCastSession();
+        if (session != null && (session.isConnected() || session.isConnecting())) {
+            reselectRouteId = routeId;
+            castContext.getSessionManager().endCurrentSession(true);
+        } else {
+            main.postDelayed(() -> selectRoute(routeId), 500);
+        }
+        return true;
     }
 
     /** Cancelling the first picker closes the activity; later ones leave the current session. */
@@ -337,6 +401,7 @@ public class CastActivity extends Activity {
             attachedClient = client;
         }
         titleView.setText(MediaUrls.titleFrom(streamUri) + " on " + deviceName(session));
+        if (router != null && !router.getSelectedRoute().isDefaultOrBluetooth()) lastRouteId = router.getSelectedRoute().getId();
 
         String sessionId = session.getSessionId();
         if (sessionId != null && sessionId.equals(loadedSessionId)) return;
@@ -380,6 +445,7 @@ public class CastActivity extends Activity {
                 String reason = CastStatusCodes.getStatusCodeString(result.getStatus().getStatusCode());
                 Log.w(CastHook.TAG, "Load failed: " + reason);
                 loadedSessionId = null;
+                if (tryFallback(reason, false)) return;
                 showError("The Cast device could not load the stream (" + reason + ").");
             }
         });
@@ -413,7 +479,7 @@ public class CastActivity extends Activity {
                 if (status.getIdleReason() == MediaStatus.IDLE_REASON_ERROR) {
                     if (!playbackErrorShown) {
                         playbackErrorShown = true;
-                        showError("The Cast device could not play the stream.");
+                        if (!tryFallback("playback error", false)) showError("The Cast device could not play the stream.");
                     }
                 } else if (status.getIdleReason() == MediaStatus.IDLE_REASON_FINISHED) {
                     setStatus("Finished.");
@@ -454,11 +520,12 @@ public class CastActivity extends Activity {
     /** Opens the player Stremio would have opened and passes its result back to Stremio. */
     private void playOnPhone() {
         dismissPicker();
+        if (castContext != null) castContext.getSessionManager().endCurrentSession(true);
         if (originalIntent == null) {
+            // From the cast button: Stremio's player is behind this activity, at the position.
             finishWithResult();
             return;
         }
-        if (castContext != null) castContext.getSessionManager().endCurrentSession(true);
         try {
             startActivityForResult(originalIntent, REQUEST_PHONE_PLAYER);
             setStatus("Playing on this phone…");
@@ -511,6 +578,12 @@ public class CastActivity extends Activity {
     private void finishWithResult() {
         updateResult();
         finish();
+    }
+
+    @Override
+    public void finish() {
+        if (fromPlayer && !isFinishing()) CastButton.onCastClosed(lastPositionMs, isCasting());
+        super.finish();
     }
 
     @Override
