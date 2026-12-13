@@ -43,6 +43,16 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 - No anti-tamper or Play Integrity checks found. `zl.v(MainApplication)` reads `signingInfo`, but it is tied to Firebase startup code, not an enforcement check.
 - Google sign-in code is present. Re-signing breaks "Sign in with Google"; email login should be fine. The official app must be uninstalled first.
 
+## Findings: Stremio receiver (`C0CAF481`), checked 2026-12-13
+
+- Still registered: Google's app registry (`clients3.google.com/cast/chromecast/device/app?a=C0CAF481`) returns "Stremio-android", trusted, URL `https://stremio.github.io/stremio-cast-receiver/src/` (served, HTTP 200). The GitHub repo itself is not public.
+- Built on the **legacy v2 receiver SDK** (`cast_receiver.js` 2.0.0, Google's "sample player" with Stremio changes). It handles standard media-namespace LOAD:
+  - `contentType` starting with `video/` (or a `.mp4` URL) plays in a plain `<video>` element. So any `video/*` type works, and `video/mp4` is fine for MP4/MKV-in-browser streams.
+  - `.m3u8` or an HLS content type goes through hls.js (needs CORS on the stream server). `.mpd` and `.ism` use the old Media Player Library.
+  - Start position: `currentTime` from the LOAD request.
+- Subtitles: at LOAD, the first entry in `media.tracks` with `subtype: "SUBTITLES"` is fetched from its `trackContentId` (via `fetch`, so CORS applies; Stremio's `/subtitles.vtt` route serves it). Optional `offset` (ms) and `style` on that track. Later changes go through a custom message on the media namespace: `{type:"TEXT", subtype:"SUBTITLES", trackContentId, offset, style}`, the same as 1.6.13.
+- Static check only. Not yet confirmed on a device: whether current Chromecast firmware still runs v2 receivers. `receiver-test/` answers that.
+
 ## Patch design
 
 1. **Bytecode patch**: at the start of `e7` case 2 (or on its returned intent), call an extension method, for example `CastHook.wrap(Intent original, Uri uri, long pos): Intent`. When casting is enabled, return an explicit intent to the extension's `CastActivity` carrying the uri and position; otherwise return the original intent. The user turns on "play in external player" in Stremio settings to use it.
