@@ -12,12 +12,14 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.Window;
 import android.view.WindowManager;
 
 import androidx.mediarouter.media.MediaRouteSelector;
 import androidx.mediarouter.media.MediaRouter;
 
+import com.google.android.gms.cast.Cast;
 import com.google.android.gms.cast.CastMediaControlIntent;
 import com.google.android.gms.cast.CastStatusCodes;
 import com.google.android.gms.cast.MediaInfo;
@@ -52,6 +54,7 @@ public class CastActivity extends Activity {
     /** Stremio's default seek time for its skip buttons. */
     private static final long SEEK_STEP_MS = 10_000;
     private static final long SUBTITLE_TRACK_ID = 1;
+    private static final double VOLUME_STEP = 0.05;
     private static final String MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media";
     private static final int REQUEST_PHONE_PLAYER = 1;
 
@@ -94,6 +97,14 @@ public class CastActivity extends Activity {
     /** Whether the receiver's error for the current load was shown already. */
     private boolean playbackErrorShown;
     private RemoteMediaClient attachedClient;
+    /** Session whose volume the screen shows. */
+    private CastSession volumeSession;
+    private final Cast.Listener volumeListener = new Cast.Listener() {
+        @Override
+        public void onVolumeChanged() {
+            updateVolume();
+        }
+    };
     private long lastPositionMs;
     private long durationMs;
 
@@ -176,6 +187,7 @@ public class CastActivity extends Activity {
             }
             if (remote != null) {
                 remote.setDevice(null);
+                remote.setVolume(-1, false);
                 remote.setBuffering(false);
                 remote.setPlaying(false);
             }
@@ -485,6 +497,12 @@ public class CastActivity extends Activity {
             attachedClient = client;
         }
         remote.setDevice(deviceName(session));
+        if (session != volumeSession) {
+            if (volumeSession != null) volumeSession.removeCastListener(volumeListener);
+            session.addCastListener(volumeListener);
+            volumeSession = session;
+        }
+        updateVolume();
         if (router != null && !router.getSelectedRoute().isDefaultOrBluetooth()) lastRouteId = router.getSelectedRoute().getId();
 
         String sessionId = session.getSessionId();
@@ -631,6 +649,51 @@ public class CastActivity extends Activity {
         if (remote != null) remote.setProgress(lastPositionMs, durationMs);
     }
 
+    private CastSession connectedSession() {
+        if (castContext == null) return null;
+        CastSession session = castContext.getSessionManager().getCurrentCastSession();
+        return session != null && session.isConnected() ? session : null;
+    }
+
+    private void updateVolume() {
+        if (remote == null) return;
+        CastSession session = connectedSession();
+        if (session == null) {
+            remote.setVolume(-1, false);
+            return;
+        }
+        remote.setVolume(session.getVolume(), session.isMute());
+    }
+
+    private void setVolume(double level) {
+        CastSession session = connectedSession();
+        if (session == null) return;
+        level = Math.max(0, Math.min(1, level));
+        try {
+            if (session.isMute() && level > 0) session.setMute(false);
+            session.setVolume(level);
+        } catch (Exception e) {
+            Log.w(CastHook.TAG, "Volume failed", e);
+        }
+    }
+
+    /** While casting, the phone's volume buttons change the TV's volume, as in other Cast apps. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        if ((key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN) && connectedSession() != null) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                double step = key == KeyEvent.KEYCODE_VOLUME_UP ? VOLUME_STEP : -VOLUME_STEP;
+                CastSession session = connectedSession();
+                double level = Math.max(0, Math.min(1, session.getVolume() + step));
+                setVolume(level);
+                if (remote != null) remote.setVolume(level, false);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     private void seekBy(long deltaMs) {
         RemoteMediaClient client = client();
         if (client == null) return;
@@ -733,6 +796,7 @@ public class CastActivity extends Activity {
             attachedClient.unregisterCallback(mediaCallback);
             attachedClient.removeProgressListener(progressListener);
         }
+        if (volumeSession != null) volumeSession.removeCastListener(volumeListener);
         if (castContext != null) {
             castContext.getSessionManager().removeSessionManagerListener(sessionListener, CastSession.class);
         }
@@ -787,6 +851,22 @@ public class CastActivity extends Activity {
                 selector = null;
                 setStatus("Stremio's receiver is used from the next connection.");
                 updateReceiverButton();
+            }
+
+            @Override
+            public void onVolume(double level) {
+                setVolume(level);
+            }
+
+            @Override
+            public void onToggleMute() {
+                CastSession session = connectedSession();
+                if (session == null) return;
+                try {
+                    session.setMute(!session.isMute());
+                } catch (Exception e) {
+                    Log.w(CastHook.TAG, "Mute failed", e);
+                }
             }
         });
         remote.setTitle(MediaUrls.titleFrom(streamUri));

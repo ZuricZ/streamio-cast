@@ -122,7 +122,12 @@ The device picker is `CastDevicesView` in a plain `Dialog`, styled like the stan
 (TV icon `drawable/streamiocast_tv` added by CastResourcesPatch, name, status line, the connected device
 highlighted, "Stop casting" while casting). Screenshots in `docs/screenshots/` were rendered with Paparazzi
 (layoutlib) in a scratch project, with Stremio's drawables and fonts copied in; not committed.
-Not yet tried on the device: the new cast screen and picker, subtitles.
+The cast screen has the TV's volume (slider and mute, `CastSession.setVolume`/`setMute`, updated by a
+`Cast.Listener`), and the phone's volume buttons change it while the screen is open (`dispatchKeyEvent`, 5 %
+steps; the Cast media session is off, so nothing else does). Icons `streamiocast_volume`/`_volume_off`.
+Possible next (user asked, not built): subtitle timing (custom message with only `offset`; Stremio's receiver
+only; resending the same offset without a link clears the subtitles) and size (`style.fontSize`, e.g. "3em").
+Not yet tried on the device: the volume controls, subtitles.
 
 Done and checked without a device, against `testing/stremio-stand-in` (see README):
 - Patch "Cast to Chromecast" (`patches/.../cast/`), extension (`extensions/extension/`), resources.

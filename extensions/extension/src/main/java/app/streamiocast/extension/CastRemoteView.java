@@ -49,6 +49,11 @@ final class CastRemoteView extends LinearLayout {
         void onPlayOnPhone();
 
         void onUseStremioReceiver();
+
+        /** @param level 0 to 1, from the volume slider. */
+        void onVolume(double level);
+
+        void onToggleMute();
     }
 
     private final Listener listener;
@@ -67,6 +72,10 @@ final class CastRemoteView extends LinearLayout {
     private final TextView position;
     private final TextView duration;
     private final TextView receiverButton;
+    private final LinearLayout volumeRow;
+    private final ImageView volumeIcon;
+    private final SeekBar volumeBar;
+    private boolean draggingVolume;
 
     private boolean playing;
     private boolean dragging;
@@ -145,6 +154,46 @@ final class CastRemoteView extends LinearLayout {
         transport.addView(center, centerParams);
         transport.addView(skipButton("skip_forward", skipMs));
         middle.addView(transport);
+
+        // Volume of the Cast device: mute button and slider.
+        volumeRow = new LinearLayout(context);
+        volumeRow.setOrientation(LinearLayout.HORIZONTAL);
+        volumeRow.setGravity(Gravity.CENTER);
+        volumeRow.setPadding(0, dp(12), 0, 0);
+        volumeIcon = image("streamiocast_volume", TEXT);
+        int volumePad = dp(12);
+        volumeIcon.setPadding(volumePad, volumePad, volumePad, volumePad);
+        volumeIcon.setContentDescription("Mute");
+        volumeIcon.setOnClickListener(v -> listener.onToggleMute());
+        volumeRow.addView(volumeIcon, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        volumeBar = new SeekBar(context);
+        volumeBar.setMax(100);
+        volumeBar.setContentDescription("TV volume");
+        volumeBar.setProgressTintList(ColorStateList.valueOf(TEXT));
+        volumeBar.setThumbTintList(ColorStateList.valueOf(TEXT));
+        volumeBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x40FFFFFF));
+        volumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (fromUser) listener.onVolume(progress / 100.0);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+                draggingVolume = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                draggingVolume = false;
+                listener.onVolume(bar.getProgress() / 100.0);
+            }
+        });
+        volumeRow.addView(volumeBar, new LinearLayout.LayoutParams(dp(220), ViewGroup.LayoutParams.WRAP_CONTENT));
+        View volumeEnd = new View(context);
+        volumeRow.addView(volumeEnd, new LinearLayout.LayoutParams(dp(48), 1));
+        volumeRow.setVisibility(GONE);
+        middle.addView(volumeRow);
         // Between the top and bottom bars, centred; scrolls instead of overlapping when short.
         ScrollView middleScroll = new ScrollView(context);
         middleScroll.setFillViewport(true);
@@ -264,6 +313,18 @@ final class CastRemoteView extends LinearLayout {
         }
         seekBar.setEnabled(durationMs > 0);
         duration.setText(durationMs > 0 ? format(durationMs) : "--:--");
+    }
+
+    /**
+     * @param level 0 to 1, or a negative number to hide the volume (no device, or it has fixed volume)
+     */
+    void setVolume(double level, boolean muted) {
+        volumeRow.setVisibility(level < 0 ? GONE : VISIBLE);
+        if (level < 0) return;
+        if (!draggingVolume) volumeBar.setProgress((int) Math.round(level * 100));
+        setIcon(volumeIcon, muted || level == 0 ? "streamiocast_volume_off" : "streamiocast_volume", null);
+        volumeIcon.setContentDescription(muted ? "Unmute" : "Mute");
+        volumeBar.setAlpha(muted ? 0.4f : 1f);
     }
 
     void setReceiverButtonVisible(boolean visible) {
