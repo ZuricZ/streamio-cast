@@ -1,3 +1,9 @@
+## [1.2.0-dev.1](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0...v1.2.0-dev.1) (2026-12-13)
+
+### ✨ New Features
+
+* Control the TV's volume from the cast screen ([12314bc](https://github.com/ZuricZ/streamio-cast/commit/12314bcf914a7fdaf90157775f87dde2a0352fe9))
+
 ## [1.1.0](https://github.com/ZuricZ/streamio-cast/compare/v1.0.0...v1.1.0) (2026-12-13)
 
 ### ✨ New Features
