@@ -51,7 +51,7 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
   - `.m3u8` or an HLS content type goes through hls.js (needs CORS on the stream server). `.mpd` and `.ism` use the old Media Player Library.
   - Start position: `currentTime` from the LOAD request.
 - Subtitles: at LOAD, the first entry in `media.tracks` with `subtype: "SUBTITLES"` is fetched from its `trackContentId` (via `fetch`, so CORS applies; Stremio's `/subtitles.vtt` route serves it). Optional `offset` (ms) and `style` on that track. Later changes go through a custom message on the media namespace: `{type:"TEXT", subtype:"SUBTITLES", trackContentId, offset, style}`, the same as 1.6.13.
-- Static check only. Not yet confirmed on a device: whether current Chromecast firmware still runs v2 receivers. `receiver-test/` answers that.
+- Confirmed on a device (2026-12-13, `receiver-test/`): current Chromecast firmware still runs it, and a plain MP4 LOAD plays. Keep `C0CAF481`.
 
 ## Patch design
 
@@ -83,7 +83,6 @@ Done and checked without a device, against `testing/stremio-stand-in` (see READM
 - Unit tests for the URL helpers pass.
 
 Not yet checked (needs a phone, a Chromecast and the real APK):
-- Step 1 on a device: whether current firmware still runs the v2 receiver `C0CAF481`.
 - The fingerprint on the real Stremio 2.7.0 `e7.createIntent` (the stand-in mimics it).
 - Runtime: the R field remap, CastContext and MediaRouter with the remapped resources, the device picker,
   `127.0.0.1` streams over Wi-Fi, and what Stremio does with the result (`position` and `duration` extras,
