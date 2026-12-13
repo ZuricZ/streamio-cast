@@ -8,18 +8,20 @@ findings, the patch design and the order of work.
 
 ### How to use these patches
 
-Click the button below, or manually add this repo url to Morphe Manager: https://github.com/xyz-user/xyz-patches
+Click the button below, or manually add this repo url to Morphe Manager: https://github.com/ZuricZ/streamio-cast
 
-<a href="https://morphe.software/add-source?github=xyz-user/xyz-patches">
+<a href="https://morphe.software/add-source?github=ZuricZ/streamio-cast">
   <img src=".github/assets/add-to-morphe.svg" alt="Add to Morphe" height="48">
 </a>
 
 ## 🩹 Patches list
 
 <!-- PATCHES_START -->
-<!-- Do not modify this section by hand. The patch list is generated when release.yml creates a new release. -->
+> **[v1.0.0-dev.1](https://github.com/ZuricZ/streamio-cast/releases/tag/v1.0.0-dev.1)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
-#### The list of patches appears here after the first release.
+| # | App | Patches | Version | Package |
+|---|---|---|---|---|
+| 1 | [**Stremio**](PATCHES.md#stremio-comstremioone) | 1 | `2.7.0` | [`com.stremio.one`](https://play.google.com/store/apps/details?id=com.stremio.one) |
 <!-- PATCHES_END -->
 
 ## Repository layout
