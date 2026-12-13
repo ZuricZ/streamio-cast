@@ -28,6 +28,7 @@ import com.google.android.gms.cast.MediaMetadata;
 import com.google.android.gms.cast.MediaSeekOptions;
 import com.google.android.gms.cast.MediaStatus;
 import com.google.android.gms.cast.MediaTrack;
+import com.google.android.gms.cast.TextTrackStyle;
 import com.google.android.gms.cast.framework.CastContext;
 import com.google.android.gms.cast.framework.CastSession;
 import com.google.android.gms.cast.framework.SessionManager;
@@ -55,6 +56,12 @@ public class CastActivity extends Activity {
     private static final long SEEK_STEP_MS = 10_000;
     private static final long SUBTITLE_TRACK_ID = 1;
     private static final double VOLUME_STEP = 0.05;
+    private static final long SUBTITLE_DELAY_STEP_MS = 250;
+    private static final long SUBTITLE_DELAY_MAX_MS = 60_000;
+    private static final int[] SUBTITLE_SIZES = {50, 75, 100, 125, 150, 175, 200};
+    private static final String KEY_SUBTITLE_SIZE = "subtitle_size";
+    /** Stremio's receiver's default subtitle size, for 100 %. */
+    private static final double RECEIVER_FONT_EM = 3.0;
     private static final String MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media";
     private static final int REQUEST_PHONE_PLAYER = 1;
 
@@ -73,6 +80,14 @@ public class CastActivity extends Activity {
     private String subtitleLabel;
     private String subtitleLanguage;
     private long subtitleDelayMs;
+    /** The delay Stremio's player had, for Reset. */
+    private long playerSubtitleDelayMs;
+    private int subtitleSizePercent = 100;
+    /** Subtitle link the TV got, and whether it went to Stremio's receiver; null for none. */
+    private String castSubtitle;
+    private boolean castSubtitleToStremio;
+    private Dialog subtitlesDialog;
+    private CastSubtitlesView subtitlesView;
 
     private CastContext castContext;
     private MediaRouter router;
@@ -188,7 +203,9 @@ public class CastActivity extends Activity {
             if (remote != null) {
                 remote.setDevice(null);
                 remote.setVolume(-1, false);
+                remote.setSubtitlesVisible(false);
                 remote.setBuffering(false);
+                if (subtitlesDialog != null) subtitlesDialog.dismiss();
                 remote.setPlaying(false);
             }
             setStatus("Casting stopped. Tap the cast icon to cast again.");
@@ -244,6 +261,8 @@ public class CastActivity extends Activity {
         subtitleLabel = intent.getStringExtra(CastHook.EXTRA_SUBTITLE_LABEL);
         subtitleLanguage = intent.getStringExtra(CastHook.EXTRA_SUBTITLE_LANGUAGE);
         subtitleDelayMs = intent.getLongExtra(CastHook.EXTRA_SUBTITLE_DELAY_MS, 0);
+        playerSubtitleDelayMs = subtitleDelayMs;
+        subtitleSizePercent = ReceiverChoice.prefs(this).getInt(KEY_SUBTITLE_SIZE, 100);
 
         if (streamUri == null) {
             finish();
@@ -521,6 +540,10 @@ public class CastActivity extends Activity {
         boolean stremioReceiver = !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(session));
         // Stremio's receiver applies the delay itself (sendSubtitle); for Google's the server does.
         String subtitle = MediaUrls.subtitleUrl(subtitleUrl, lanIp, stremioReceiver ? 0 : subtitleDelayMs);
+        castSubtitle = subtitle;
+        castSubtitleToStremio = stremioReceiver;
+        remote.setSubtitlesVisible(subtitle != null);
+        refreshSubtitlesPanel();
 
         MediaInfo current = client.getMediaInfo();
         if (current != null && castUrl.equals(current.getContentId())) {
@@ -552,6 +575,7 @@ public class CastActivity extends Activity {
             List<MediaTrack> tracks = new ArrayList<>();
             tracks.add(track);
             infoBuilder.setMediaTracks(tracks);
+            infoBuilder.setTextTrackStyle(textTrackStyle());
             requestBuilder.setActiveTrackIds(new long[]{SUBTITLE_TRACK_ID});
         }
         MediaLoadRequestData request = requestBuilder.setMediaInfo(infoBuilder.build()).build();
@@ -591,7 +615,8 @@ public class CastActivity extends Activity {
                     .put("type", "TEXT")
                     .put("subtype", "SUBTITLES")
                     .put("trackContentId", url)
-                    .put("offset", subtitleDelayMs);
+                    .put("offset", subtitleDelayMs)
+                    .put("style", new JSONObject().put("fontSize", receiverFontSize()));
             Log.i(CastHook.TAG, "Subtitles " + url + " with offset " + subtitleDelayMs + " ms");
             session.sendMessage(MEDIA_NAMESPACE, message.toString()).setResultCallback(status -> {
                 if (!status.isSuccess()) Log.w(CastHook.TAG, "Subtitle message failed: " + status);
@@ -648,6 +673,86 @@ public class CastActivity extends Activity {
     private void updateProgress() {
         if (remote != null) remote.setProgress(lastPositionMs, durationMs);
     }
+
+    // region Subtitle timing and size
+
+    private void showSubtitles() {
+        if (isGone() || castSubtitle == null) return;
+        if (subtitlesDialog == null) {
+            subtitlesView = new CastSubtitlesView(this, new CastSubtitlesView.Listener() {
+                @Override
+                public void onDelayStep(int direction) {
+                    long delay = subtitleDelayMs + direction * SUBTITLE_DELAY_STEP_MS;
+                    subtitleDelayMs = Math.max(-SUBTITLE_DELAY_MAX_MS, Math.min(SUBTITLE_DELAY_MAX_MS, delay));
+                    applySubtitleSettings();
+                }
+
+                @Override
+                public void onSizeStep(int direction) {
+                    int index = 0;
+                    while (index < SUBTITLE_SIZES.length - 1 && SUBTITLE_SIZES[index] < subtitleSizePercent) index++;
+                    index = Math.max(0, Math.min(SUBTITLE_SIZES.length - 1, index + direction));
+                    subtitleSizePercent = SUBTITLE_SIZES[index];
+                    applySubtitleSettings();
+                }
+
+                @Override
+                public void onReset() {
+                    subtitleDelayMs = playerSubtitleDelayMs;
+                    subtitleSizePercent = 100;
+                    applySubtitleSettings();
+                }
+
+                @Override
+                public void onDone() {
+                    subtitlesDialog.dismiss();
+                }
+            });
+            subtitlesDialog = new Dialog(this);
+            subtitlesDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            subtitlesDialog.setContentView(subtitlesView);
+            Window window = subtitlesDialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                int width = Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(400));
+                window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+            }
+        }
+        refreshSubtitlesPanel();
+        if (!subtitlesDialog.isShowing()) subtitlesDialog.show();
+    }
+
+    private void refreshSubtitlesPanel() {
+        if (subtitlesView == null) return;
+        String name = subtitleLabel != null ? subtitleLabel : subtitleLanguage;
+        subtitlesView.setValues(name, subtitleDelayMs, castSubtitleToStremio, subtitleSizePercent);
+    }
+
+    /** Sends the timing and size to the TV: Stremio's receiver takes both live, Google's the size. */
+    private void applySubtitleSettings() {
+        ReceiverChoice.prefs(this).edit().putInt(KEY_SUBTITLE_SIZE, subtitleSizePercent).apply();
+        refreshSubtitlesPanel();
+        CastSession session = connectedSession();
+        if (session == null || castSubtitle == null) return;
+        if (castSubtitleToStremio) {
+            sendSubtitle(session, castSubtitle);
+        } else {
+            RemoteMediaClient client = session.getRemoteMediaClient();
+            if (client != null) client.setTextTrackStyle(textTrackStyle());
+        }
+    }
+
+    private String receiverFontSize() {
+        return String.format(java.util.Locale.ROOT, "%.2fem", RECEIVER_FONT_EM * subtitleSizePercent / 100.0);
+    }
+
+    private TextTrackStyle textTrackStyle() {
+        TextTrackStyle style = TextTrackStyle.fromSystemSettings(this);
+        style.setFontScale(subtitleSizePercent / 100f);
+        return style;
+    }
+
+    // endregion
 
     private CastSession connectedSession() {
         if (castContext == null) return null;
@@ -792,6 +897,7 @@ public class CastActivity extends Activity {
         main.removeCallbacksAndMessages(null);
         if (pickerDialog != null) pickerDialog.dismiss();
         if (errorDialog != null) errorDialog.dismiss();
+        if (subtitlesDialog != null) subtitlesDialog.dismiss();
         if (attachedClient != null) {
             attachedClient.unregisterCallback(mediaCallback);
             attachedClient.removeProgressListener(progressListener);
@@ -856,6 +962,11 @@ public class CastActivity extends Activity {
             @Override
             public void onVolume(double level) {
                 setVolume(level);
+            }
+
+            @Override
+            public void onSubtitles() {
+                showSubtitles();
             }
 
             @Override

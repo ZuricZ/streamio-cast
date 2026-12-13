@@ -54,6 +54,8 @@ final class CastRemoteView extends LinearLayout {
         void onVolume(double level);
 
         void onToggleMute();
+
+        void onSubtitles();
     }
 
     private final Listener listener;
@@ -72,6 +74,7 @@ final class CastRemoteView extends LinearLayout {
     private final TextView position;
     private final TextView duration;
     private final TextView receiverButton;
+    private final View subtitlesButton;
     private final LinearLayout volumeRow;
     private final ImageView volumeIcon;
     private final SeekBar volumeBar;
@@ -105,6 +108,9 @@ final class CastRemoteView extends LinearLayout {
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setPadding(dp(8), 0, dp(8), 0);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        subtitlesButton = iconButton("subtitles", "CC", "Subtitles", 48, v -> listener.onSubtitles());
+        subtitlesButton.setVisibility(GONE);
+        top.addView(subtitlesButton);
         top.addView(iconButton("streamiocast_cast", "Cast", "Cast devices", 48, v -> listener.onDevices()));
         addView(top, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -325,6 +331,11 @@ final class CastRemoteView extends LinearLayout {
         setIcon(volumeIcon, muted || level == 0 ? "streamiocast_volume_off" : "streamiocast_volume", null);
         volumeIcon.setContentDescription(muted ? "Unmute" : "Mute");
         volumeBar.setAlpha(muted ? 0.4f : 1f);
+    }
+
+    /** The subtitles button, shown when a subtitle is cast. */
+    void setSubtitlesVisible(boolean visible) {
+        subtitlesButton.setVisibility(visible ? VISIBLE : GONE);
     }
 
     void setReceiverButtonVisible(boolean visible) {

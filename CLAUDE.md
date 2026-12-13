@@ -125,9 +125,13 @@ highlighted, "Stop casting" while casting). Screenshots in `docs/screenshots/` w
 The cast screen has the TV's volume (slider and mute, `CastSession.setVolume`/`setMute`, updated by a
 `Cast.Listener`), and the phone's volume buttons change it while the screen is open (`dispatchKeyEvent`, 5 %
 steps; the Cast media session is off, so nothing else does). Icons `streamiocast_volume`/`_volume_off`.
-Possible next (user asked, not built): subtitle timing (custom message with only `offset`; Stremio's receiver
-only; resending the same offset without a link clears the subtitles) and size (`style.fontSize`, e.g. "3em").
-Not yet tried on the device: the volume controls, subtitles.
+Subtitle timing and size (`CastSubtitlesView`, opened by Stremio's `subtitles` icon in the cast screen's top
+bar, shown when a subtitle is cast): 0.25 s steps and 50–200 % in 25 % steps; Reset goes back to the player's
+delay and 100 %; the size is kept (SharedPreferences `subtitle_size`). Stremio's receiver gets the whole message
+again (`trackContentId`, `offset`, `style.fontSize` = 3em × size): it does not refetch the same link, and a
+message without a link and with the current offset would clear the subtitles. Google's receiver: size only, by
+`setTextTrackStyle` (font scale); its timing is fixed in the subtitle link when the stream loads.
+Not yet tried on the device: the volume controls, the subtitle controls, subtitles.
 
 Done and checked without a device, against `testing/stremio-stand-in` (see README):
 - Patch "Cast to Chromecast" (`patches/.../cast/`), extension (`extensions/extension/`), resources.

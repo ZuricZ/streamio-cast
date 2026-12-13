@@ -77,7 +77,8 @@ public final class ReceiverChoice {
         if (remember) prefs(context).edit().putBoolean(KEY_FALLBACK, true).apply();
     }
 
-    private static SharedPreferences prefs(Context context) {
+    /** The patch's settings (receiver choice, subtitle size). */
+    static SharedPreferences prefs(Context context) {
         return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 }
