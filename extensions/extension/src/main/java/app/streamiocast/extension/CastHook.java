@@ -19,6 +19,11 @@ public final class CastHook {
     static final String EXTRA_ORIGINAL_INTENT = "app.streamiocast.ORIGINAL_INTENT";
     /** Opened by {@link CastButton} over Stremio's own player, not instead of an external player. */
     static final String EXTRA_FROM_PLAYER = "app.streamiocast.FROM_PLAYER";
+    /** Subtitle to show on the Chromecast: its link, label, language and delay in ms. */
+    static final String EXTRA_SUBTITLE_URL = "app.streamiocast.SUBTITLE_URL";
+    static final String EXTRA_SUBTITLE_LABEL = "app.streamiocast.SUBTITLE_LABEL";
+    static final String EXTRA_SUBTITLE_LANGUAGE = "app.streamiocast.SUBTITLE_LANGUAGE";
+    static final String EXTRA_SUBTITLE_DELAY_MS = "app.streamiocast.SUBTITLE_DELAY_MS";
 
     private static volatile Context appContext;
 

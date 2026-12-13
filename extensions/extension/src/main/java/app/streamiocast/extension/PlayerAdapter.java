@@ -19,4 +19,9 @@ interface PlayerAdapter {
 
     /** @return Whether this adapter controls {@code player}, the object a library hook reports. */
     boolean owns(Object player);
+
+    /** @return The subtitle on screen with a link the Chromecast can load, or null. */
+    default StremioPlayer.Subtitle subtitle() {
+        return null;
+    }
 }

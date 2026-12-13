@@ -42,6 +42,26 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
   - The metadata available at this point is only the URI and position. Title and poster would need another hook (optional).
 - No anti-tamper or Play Integrity checks found. `zl.v(MainApplication)` reads `signingInfo`, but it is tied to Firebase startup code, not an enforcement check.
 - Google sign-in code is present. Re-signing breaks "Sign in with Google"; email login should be fine. The official app must be uninstalled first.
+- **Player** (checked in the real APK): three engines behind one interface, chosen by enum `r85`
+  (`EXO_PLAYER`, `LIBVLC`, `MPV`, `EXTERNAL`). Media3 is Stremio's own build (`1.11.1-stremio01`), libVLC is
+  `org.videolan.libvlc`, mpv is `dev.jdtech.mpv.MPVLib` (instance methods). The interface is `n65`; `zz1` (Exo),
+  `as7`/`f30` (VLC), `jj4` (mpv) and `mx7` (YouTube) implement it. Methods: `Y(Uri, long)` load at a position,
+  `b()` position, `f()` play, `pause()`, `O(long)` seek, `z(long)` subtitle delay, `m(long)` audio delay,
+  `D(float)` subtitle size, `T(ArrayList)` add addon subtitle tracks, `K(track)` select a track (null: subtitles
+  off), `stop()`, `release()`. Track class `p87` prints `Track(type=, id=, uri=, label=, language=, embedded=, …)`;
+  type enum `d97` is `AUDIO`, `TEXT`, `VIDEO`, `UNKNOWN`. Addon subtitles have a `uri`; embedded ones do not.
+- **Player control bar**: one Row (`g93.g`) of icon buttons drawn by `jn.c(modifier, @DrawableRes icon,
+  description, tint, enabled, onClick: ji2 /*Function0*/, composer, changed, defaults)`: subtitles, audio, speed,
+  scale (each shown when it applies), then always `R.drawable.external_player`. No cast button or icon exists in
+  2.x. Stremio's icons are plain drawables (`subtitles`, `audio_tracks`, `speed`, `scale`, `external_player`,
+  `tv`, ...).
+- Player look, for the cast screen (`CastRemoteView`): background near black, accent purple `#7B5BF5`, fonts
+  `plusjakartasans_bold`/`_medium`/`_regular`, drawables `play`, `pause`, `skip_back`, `skip_forward` (plain
+  rewind/forward triangles; Stremio writes the step next to them, as "10s"), `chevron_back`. Skip step is
+  `settings.getSeekTimeDuration()`, 10 s by default.
+- With "Play in external player" on and Stremio's "Run in the background" server setting off, Stremio shows
+  "To play content in an external player without interruption, the server must run in the background" and opens
+  its settings. That is Stremio's own dialog, not the patch's.
 
 ## Findings: Stremio receiver (`C0CAF481`), checked 2026-12-13
 
@@ -50,7 +70,12 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
   - `contentType` starting with `video/` (or a `.mp4` URL) plays in a plain `<video>` element. So any `video/*` type works, and `video/mp4` is fine for MP4/MKV-in-browser streams.
   - `.m3u8` or an HLS content type goes through hls.js (needs CORS on the stream server). `.mpd` and `.ism` use the old Media Player Library.
   - Start position: `currentTime` from the LOAD request.
-- Subtitles: at LOAD, the first entry in `media.tracks` with `subtype: "SUBTITLES"` is fetched from its `trackContentId` (via `fetch`, so CORS applies; Stremio's `/subtitles.vtt` route serves it). Optional `offset` (ms) and `style` on that track. Later changes go through a custom message on the media namespace: `{type:"TEXT", subtype:"SUBTITLES", trackContentId, offset, style}`, the same as 1.6.13.
+- Subtitles: `media.tracks` of the LOAD request is read only on the HLS path (`loadMedia`), not for plain
+  video. What works for every stream is a custom message on the media namespace after the load:
+  `{type:"TEXT", subtype:"SUBTITLES", trackContentId, offset (ms), style}`, the same as 1.6.13. The subtitle is
+  fetched with `fetch` (CORS) and parsed as SRT-like text; Stremio's server serves any subtitle that way at
+  `/subtitles.vtt?from=<url>&offset=<ms>` and sends CORS headers. (A `?subtitlesUrl=…` query in the title also
+  works.)
 - Confirmed on a device (2026-12-13, `receiver-test/`): current Chromecast firmware still runs it, and a plain MP4 LOAD plays. Keep `C0CAF481`.
 
 ## Patch design
@@ -75,6 +100,30 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 
 ## Status (2026-12-13)
 
+On a phone and Chromecast with the real Stremio 2.7.0 (patched with Morphe Manager): casting through "Play in
+external player" works, so the `e7` fingerprint, CastActivity, the device picker and the resources work. The
+cast button did not appear: its hooks were on libVLC natives, but the stream played in Stremio's ExoPlayer.
+Now the stream, position and subtitle come from Stremio's player interface `n65` (`StremioPlayerHooks.kt`,
+found by the `Track(type=` string and signatures), which covers all engines; the libVLC/mpv native hooks are
+only a fallback.
+
+The first button was a floating overlay at the top right of the player, which covered and blocked Stremio's own
+buttons there (user report). It was removed. The button is now drawn by Stremio itself, in its control bar after
+the external player button (`ControlBarButtonHook.kt`): the patch inserts `CastButton.compose(composer)` after
+that `jn.c` call (found by the `external_player` drawable id and the function's shape), which calls `jn.c` again
+by reflection with the patch's `drawable/streamiocast_cast` icon and `CastClick` as onClick (`CastClick`'s
+placeholder interface is replaced with the app's `ji2` at patch time). The user wants the button like Stremio
+1.x had it: an icon among the player's own controls, nothing covered. Patch log on the real APK: "added to
+Stremio's control bar after the external player button (Ljn;->c, onClick Lji2;)".
+
+User report (2026-12-13): the button works. The user disliked the old cast screen (rows of plain buttons,
+"-30 s / +30 s"); it is now `CastRemoteView`, styled like Stremio's player, with a 10 s step and a dark theme.
+The device picker is `CastDevicesView` in a plain `Dialog`, styled like the standard Cast "Cast to" list
+(TV icon `drawable/streamiocast_tv` added by CastResourcesPatch, name, status line, the connected device
+highlighted, "Stop casting" while casting). Screenshots in `docs/screenshots/` were rendered with Paparazzi
+(layoutlib) in a scratch project, with Stremio's drawables and fonts copied in; not committed.
+Not yet tried on the device: the new cast screen and picker, subtitles.
+
 Done and checked without a device, against `testing/stremio-stand-in` (see README):
 - Patch "Cast to Chromecast" (`patches/.../cast/`), extension (`extensions/extension/`), resources.
 - `./gradlew :patches:patchApk` applies it to the stand-in, as an APK or an `.apkm` bundle (merged by the
@@ -83,7 +132,6 @@ Done and checked without a device, against `testing/stremio-stand-in` (see READM
 - Unit tests for the URL helpers pass.
 
 Not yet checked (needs a phone, a Chromecast and the real APK):
-- The fingerprint on the real Stremio 2.7.0 `e7.createIntent` (the stand-in mimics it).
 - Runtime: the R field remap, CastContext and MediaRouter with the remapped resources, the device picker,
   `127.0.0.1` streams over Wi-Fi, and what Stremio does with the result (`position` and `duration` extras,
   RESULT_OK).
@@ -97,13 +145,9 @@ Not yet checked (needs a phone, a Chromecast and the real APK):
   gives app R classes their missing fields (set by LibraryResources), and logs anything still missing. On the
   stand-in, nothing is left. Read the log for the real APK. Not tested at runtime: whether the renamed GMS
   basement classes (DynamiteModule, GoogleApiAvailability) work next to Stremio's own copies.
-- The player cast button (`CastButton`, `PlayerHook`, `PlayerButtonHooks.kt`). Which player library Stremio 2.7.0
-  uses is not known. Hooked at call sites of native methods (names fixed for JNI): libVLC (`nativeSetMedia`,
-  `nativeNewFromMedia`, `nativeStop`, `nativeRelease`; URL from `Media.nativeGetMrl`) and mpv (`MPVLib.command`,
-  `destroy`). libVLC ships no consumer keep rules (checked in libvlc-all 3.6.0), so its Java methods such as
-  `setMedia` may be renamed; only the natives are relied on. If the log says "no supported player library
-  found" or names media3, the button needs a hook found in the real APK: the player screen's call that starts a
-  stream, calling `CastButton.onStream(uri, adapter)` and `onStreamEnded(player)`.
+- Fallback when `n65` is not found (as on the stand-in): native call sites of libVLC (`nativeSetMedia`,
+  `nativeNewFromMedia`, `nativeStop`, `nativeRelease`) and mpv (static `MPVLib.command`, `destroy`). Without
+  Stremio's control bar (stand-in) there is no button; casting still works through the external player.
 
 Findings while building it:
 - Morphe merges an extension's classes; an app class of the same name wins (`ClassMerger`), whole: none of
@@ -116,7 +160,10 @@ Findings while building it:
   `bools.xml` and so on, not one mixed file ("Undefined entry name").
 - On the stand-in, R8 inlined `createIntent` into its caller until a keep rule stopped it. If a future Stremio
   build inlines it the same way, the fingerprint will not match.
-- Subtitles are not wired yet: the hook only gets the stream uri and position.
+- Subtitles go with the cast button only: CastButton passes the subtitle selected in Stremio's player (from
+  `K`/`T`, delay from `z`) to CastActivity, which sends it through `MediaUrls.subtitleUrl` (the phone's
+  `/subtitles.vtt`) as the custom message (Stremio's receiver) or as a text `MediaTrack` (Default Media
+  Receiver). The external-player path gets no subtitle: Stremio passes only the uri and position.
 - The receiver falls back to `CC1AD845` by itself: once per cast after a session start, load or playback
   failure (reset when the next cast starts), and for good (SharedPreferences `app.streamiocast.cast`) only when
   the device reports APPLICATION_NOT_FOUND. CastActivity then shows "Use Stremio's receiver again".

@@ -17,7 +17,7 @@ Click the button below, or manually add this repo url to Morphe Manager: https:/
 ## 🩹 Patches list
 
 <!-- PATCHES_START -->
-> **[v1.0.0](https://github.com/ZuricZ/streamio-cast/releases/tag/v1.0.0)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.1.0-dev.5](https://github.com/ZuricZ/streamio-cast/releases/tag/v1.1.0-dev.5)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
@@ -60,19 +60,26 @@ Unit tests: `./gradlew :extensions:extension:testDebugUnitTest`.
 1. The bytecode hook finds Stremio's external player contract by its strings (`return_result`,
    `startfrom`, `position`, `video/*`) and passes every intent it returns through `CastHook.wrap`.
    The external player intent becomes an intent for `CastActivity`; others are left alone.
-2. A cast button over Stremio's own player. `CastButton` is registered from the app's Application
-   class (found through the manifest) and puts a button over the player's activity while a player
-   library reports a stream. The hooks sit at call sites of the libraries' native methods, whose
-   names R8 keeps for JNI: libVLC (`MediaPlayer.nativeSetMedia`/`nativeNewFromMedia` start a stream,
-   `nativeStop`/`nativeRelease` end it; the URL comes from `Media.nativeGetMrl`) and mpv
-   (`MPVLib.command` with `loadfile`/`stop`, and `destroy`). A tap pauses the player and opens
-   `CastActivity` at its position; closing it moves the player to where casting stopped, and plays
-   on if casting stopped. The patch log says which libraries it hooked. media3 ExoPlayer is not
-   supported yet: it has no native methods to anchor on, so it needs the real APK.
+2. A cast button in Stremio's player control bar, after its external player button. Stremio draws
+   those icons with one composable (`jn.c` in 2.7.0); `ControlBarButtonHook` finds the call that
+   draws the external player icon (by its drawable id and the function's shape) and adds
+   `CastButton.compose(composer)` after it, which draws one more icon with the same function: the
+   patch's `streamiocast_cast` drawable, with `CastClick` as onClick (the patch gives `CastClick` the
+   app's `Function0` type). So the button looks, hides and lays out like Stremio's own and covers
+   nothing. The stream, position and subtitle come from `StremioPlayerHooks`, which finds Stremio's
+   player interface (its ExoPlayer, libVLC, mpv and YouTube engines implement it) by the track class's
+   `Track(type=…)` string and its signatures, and hooks load, track selection, the subtitle list,
+   subtitle delay, stop and release. A tap pauses the player and opens `CastActivity` at its
+   position, with the addon subtitle it shows (embedded ones cannot be cast). Closing it moves the
+   player to where casting stopped, and plays on if casting stopped.
 3. `CastActivity` shows a device picker (framework dialog, MediaRouter routes for the receiver),
    starts the Cast session, rewrites `127.0.0.1` to the phone's Wi-Fi address, loads the stream at the
-   start position, stays open as a remote control and returns the position to Stremio. "Play on this
-   phone" opens the external player Stremio would have opened. If Stremio's receiver does not start
+   start position, stays open as a remote control laid out like Stremio's player (back, title, cast
+   icon; skip back/forward by 10 s, play/pause; seek bar; Stremio's icons and font) and returns the
+   position to Stremio. "Play on this
+   phone" opens the external player Stremio would have opened. A subtitle goes through the phone's
+   Stremio server (`/subtitles.vtt?from=…`, which converts it and sends CORS headers): to Stremio's
+   receiver as a message after the load, to Google's as a text track. If Stremio's receiver does not start
    or cannot play, it retries once with Google's Default Media Receiver, for that cast. When the
    device reports that it does not know Stremio's receiver, the default one is remembered; a "Use
    Stremio's receiver again" button undoes that.
