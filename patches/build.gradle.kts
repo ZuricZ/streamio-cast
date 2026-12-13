@@ -112,6 +112,11 @@ tasks {
         dependsOn(checkAndroidApi)
     }
 
+    // src/test holds the patchApk tool, not tests. Gradle 9 otherwise fails the release build.
+    test {
+        failOnNoDiscoveredTests = false
+    }
+
     // Patches an APK with the Cast patch and verifies the DEX files with the Android SDK tools.
     register<JavaExec>("patchApk") {
         description = "Applies the Cast patch to -PpatchApkInput and writes -PpatchApkOutput (unsigned)"
