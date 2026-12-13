@@ -1,6 +1,7 @@
 package app.streamiocast.extension;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -189,6 +190,18 @@ final class CastRemoteView extends FrameLayout {
 
         setProgress(0, 0);
         setPlaying(false);
+        fitOrientation(context.getResources().getConfiguration());
+    }
+
+    @Override
+    protected void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        fitOrientation(config);
+    }
+
+    /** Landscape is short: the big cast icon goes, so the controls keep clear of the seek bar. */
+    private void fitOrientation(Configuration config) {
+        castIcon.setVisibility(config.orientation == Configuration.ORIENTATION_LANDSCAPE ? GONE : VISIBLE);
     }
 
     void setTitle(String text) {
