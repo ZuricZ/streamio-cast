@@ -118,7 +118,11 @@ Stremio's control bar after the external player button (Ljn;->c, onClick Lji2;)"
 
 User report (2026-12-13): the button works. The user disliked the old cast screen (rows of plain buttons,
 "-30 s / +30 s"); it is now `CastRemoteView`, styled like Stremio's player, with a 10 s step and a dark theme.
-Not yet tried on the device: the new cast screen, subtitles.
+The device picker is `CastDevicesView` in a plain `Dialog`, styled like the standard Cast "Cast to" list
+(TV icon `drawable/streamiocast_tv` added by CastResourcesPatch, name, status line, the connected device
+highlighted, "Stop casting" while casting). Screenshots in `docs/screenshots/` were rendered with Paparazzi
+(layoutlib) in a scratch project, with Stremio's drawables and fonts copied in; not committed.
+Not yet tried on the device: the new cast screen and picker, subtitles.
 
 Done and checked without a device, against `testing/stremio-stand-in` (see README):
 - Patch "Cast to Chromecast" (`patches/.../cast/`), extension (`extensions/extension/`), resources.

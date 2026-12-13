@@ -15,6 +15,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -25,10 +26,10 @@ import android.widget.TextView;
  * skip_forward, chevron_back) and font when the app has them, and plain text otherwise.
  * Framework views only: the patched app has none of the libraries' layouts.
  */
-final class CastRemoteView extends FrameLayout {
+final class CastRemoteView extends LinearLayout {
     /** Stremio's accent purple. */
     static final int ACCENT = 0xFF7B5BF5;
-    private static final int BACKGROUND = 0xFF0C0B11;
+    static final int BACKGROUND = 0xFF0C0B11;
     private static final int TEXT = 0xFFFFFFFF;
     private static final int TEXT_DIM = 0x99FFFFFF;
 
@@ -61,6 +62,7 @@ final class CastRemoteView extends FrameLayout {
     private final TextView status;
     private final ProgressBar spinner;
     private final ImageView playPause;
+    private final TextView playPauseText;
     private final SeekBar seekBar;
     private final TextView position;
     private final TextView duration;
@@ -68,6 +70,9 @@ final class CastRemoteView extends FrameLayout {
 
     private boolean playing;
     private boolean dragging;
+    /** Where the last drag seeked to, until the receiver reports a position near it; -1 for none. */
+    private long pendingSeekMs = -1;
+    private long pendingSeekSince;
     private long durationMs;
 
     CastRemoteView(Context context, long skipMs, Listener listener) {
@@ -78,6 +83,7 @@ final class CastRemoteView extends FrameLayout {
         bold = font(context, "plusjakartasans_bold", Typeface.DEFAULT_BOLD);
         setBackgroundColor(BACKGROUND);
         setFitsSystemWindows(true);
+        setOrientation(VERTICAL);
 
         // Top bar: back, title, cast icon.
         LinearLayout top = new LinearLayout(context);
@@ -91,7 +97,7 @@ final class CastRemoteView extends FrameLayout {
         title.setPadding(dp(8), 0, dp(8), 0);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         top.addView(iconButton("streamiocast_cast", "Cast", "Cast devices", 48, v -> listener.onDevices()));
-        addView(top, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+        addView(top, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // Middle: what plays where, then the transport controls.
         LinearLayout middle = new LinearLayout(context);
@@ -122,18 +128,30 @@ final class CastRemoteView extends FrameLayout {
         playPause.setBackground(circle);
         playPause.setContentDescription("Play or pause");
         playPause.setOnClickListener(v -> listener.onPlayPause());
-        center.addView(playPause, new LayoutParams(dp(72), dp(72), Gravity.CENTER));
+        center.addView(playPause, new FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER));
+        // Shown when Stremio has no play/pause icons.
+        playPauseText = text(26, TEXT, bold);
+        playPauseText.setGravity(Gravity.CENTER);
+        playPauseText.setClickable(false);
+        playPauseText.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        center.addView(playPauseText, new FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER));
         spinner = new ProgressBar(context);
         spinner.setIndeterminateTintList(ColorStateList.valueOf(TEXT));
         spinner.setVisibility(GONE);
-        center.addView(spinner, new LayoutParams(dp(84), dp(84), Gravity.CENTER));
+        center.addView(spinner, new FrameLayout.LayoutParams(dp(84), dp(84), Gravity.CENTER));
         LinearLayout.LayoutParams centerParams = new LinearLayout.LayoutParams(dp(88), dp(88));
         centerParams.leftMargin = dp(28);
         centerParams.rightMargin = dp(28);
         transport.addView(center, centerParams);
         transport.addView(skipButton("skip_forward", skipMs));
         middle.addView(transport);
-        addView(middle, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        // Between the top and bottom bars, centred; scrolls instead of overlapping when short.
+        ScrollView middleScroll = new ScrollView(context);
+        middleScroll.setFillViewport(true);
+        FrameLayout middleFrame = new FrameLayout(context);
+        middleFrame.addView(middle, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        middleScroll.addView(middleFrame);
+        addView(middleScroll, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         // Bottom: seek bar with times, then the casting actions.
         LinearLayout bottom = new LinearLayout(context);
@@ -162,7 +180,9 @@ final class CastRemoteView extends FrameLayout {
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
-                listener.onSeekTo(bar.getProgress() * 1000L);
+                pendingSeekMs = bar.getProgress() * 1000L;
+                pendingSeekSince = android.os.SystemClock.uptimeMillis();
+                listener.onSeekTo(pendingSeekMs);
             }
         });
         seekRow.addView(seekBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -182,11 +202,11 @@ final class CastRemoteView extends FrameLayout {
         receiverButton = text(13, ACCENT, regular);
         receiverButton.setText("Use Stremio's receiver again");
         receiverButton.setGravity(Gravity.CENTER);
-        receiverButton.setPadding(0, dp(10), 0, 0);
+        receiverButton.setMinHeight(dp(48));
         receiverButton.setOnClickListener(v -> listener.onUseStremioReceiver());
         receiverButton.setVisibility(GONE);
         bottom.addView(receiverButton);
-        addView(bottom, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        addView(bottom, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setProgress(0, 0);
         setPlaying(false);
@@ -220,7 +240,9 @@ final class CastRemoteView extends FrameLayout {
 
     void setPlaying(boolean playing) {
         this.playing = playing;
-        setIcon(playPause, playing ? "pause" : "play", playing ? "II" : "▶");
+        setIcon(playPause, playing ? "pause" : "play", null);
+        playPause.setContentDescription(playing ? "Pause" : "Play");
+        playPauseText.setText(playPause.getDrawable() == null ? (playing ? "II" : "▶") : "");
     }
 
     void setBuffering(boolean buffering) {
@@ -229,6 +251,12 @@ final class CastRemoteView extends FrameLayout {
 
     void setProgress(long positionMs, long durationMs) {
         this.durationMs = durationMs;
+        if (pendingSeekMs >= 0) {
+            // Until the receiver has seeked (or 5 s passed), older positions would move the thumb back.
+            boolean arrived = Math.abs(positionMs - pendingSeekMs) < 3000;
+            if (arrived || android.os.SystemClock.uptimeMillis() - pendingSeekSince > 5000) pendingSeekMs = -1;
+            else positionMs = pendingSeekMs;
+        }
         if (!dragging) {
             seekBar.setMax((int) Math.max(1, durationMs / 1000));
             seekBar.setProgress((int) (positionMs / 1000));
@@ -303,6 +331,7 @@ final class CastRemoteView extends FrameLayout {
         view.setText(label);
         view.setGravity(Gravity.CENTER);
         view.setPadding(dp(18), dp(10), dp(18), dp(10));
+        view.setMinHeight(dp(48));
         GradientDrawable shape = new GradientDrawable();
         shape.setCornerRadius(dp(24));
         if (filled) {

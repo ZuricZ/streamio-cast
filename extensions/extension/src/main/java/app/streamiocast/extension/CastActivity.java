@@ -2,17 +2,18 @@ package app.streamiocast.extension;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.widget.ArrayAdapter;
-import android.widget.FrameLayout;
-import android.widget.ListView;
-import android.widget.TextView;
+import android.view.Window;
+import android.view.WindowManager;
 
 import androidx.mediarouter.media.MediaRouteSelector;
 import androidx.mediarouter.media.MediaRouter;
@@ -73,9 +74,14 @@ public class CastActivity extends Activity {
     private CastContext castContext;
     private MediaRouter router;
     private MediaRouteSelector selector;
-    private AlertDialog pickerDialog;
-    private ArrayAdapter<String> pickerAdapter;
-    private final List<MediaRouter.RouteInfo> pickerRoutes = new ArrayList<>();
+    private Dialog pickerDialog;
+    private CastDevicesView pickerView;
+    /** Whether the picker searched long enough to say no device was found. */
+    private boolean pickerTimedOut;
+    private final Runnable pickerTimeout = () -> {
+        pickerTimedOut = true;
+        refreshPicker();
+    };
     private AlertDialog errorDialog;
 
     /** Session the stream was loaded on, so a resumed or second device loads it once. */
@@ -160,6 +166,10 @@ public class CastActivity extends Activity {
                 main.removeCallbacks(reselectTimeout);
                 String routeId = reselectRouteId;
                 reselectRouteId = null;
+                if (remote != null) {
+                    remote.setDevice(null);
+                    remote.setBuffering(true);
+                }
                 // Give MediaRouter a moment to unselect the old route.
                 main.postDelayed(() -> selectRoute(routeId), 500);
                 return;
@@ -210,6 +220,8 @@ public class CastActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(CastRemoteView.BACKGROUND);
+        getWindow().setNavigationBarColor(CastRemoteView.BACKGROUND);
         Intent intent = getIntent();
         streamUri = intent.getData();
         startPositionMs = intent.getLongExtra(CastHook.EXTRA_POSITION_MS, 0);
@@ -290,26 +302,43 @@ public class CastActivity extends Activity {
         router.addCallback(selector, routerCallback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN);
 
         if (pickerDialog == null) {
-            pickerAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, new ArrayList<>());
-            FrameLayout content = new FrameLayout(this);
-            ListView list = new ListView(this);
-            list.setAdapter(pickerAdapter);
-            TextView empty = new TextView(this);
-            int pad = dp(24);
-            empty.setPadding(pad, dp(12), pad, dp(12));
-            empty.setText("Searching for Cast devices…\nThe phone and the Chromecast need to be on the same Wi-Fi.");
-            content.addView(list);
-            content.addView(empty);
-            list.setEmptyView(empty);
-            list.setOnItemClickListener((parent, view, which, id) -> onPickerItem(which));
+            pickerView = new CastDevicesView(this, new CastDevicesView.Listener() {
+                @Override
+                public void onDevice(CastDevicesView.Device device) {
+                    onPickerItem(device.id);
+                }
 
-            pickerDialog = new AlertDialog.Builder(this)
-                    .setTitle("Cast to")
-                    .setView(content)
-                    .setNeutralButton("Play on this phone", (dialog, which) -> playOnPhone())
-                    .setNegativeButton(android.R.string.cancel, (dialog, which) -> onPickerCancelled())
-                    .setOnCancelListener(dialog -> onPickerCancelled())
-                    .create();
+                @Override
+                public void onPlayOnPhone() {
+                    playOnPhone();
+                }
+
+                @Override
+                public void onStopCasting() {
+                    dismissPicker();
+                    stopCasting();
+                }
+
+                @Override
+                public void onCancel() {
+                    pickerDialog.cancel();
+                }
+            });
+            pickerDialog = new Dialog(this);
+            pickerDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            pickerDialog.setContentView(pickerView);
+            pickerDialog.setOnCancelListener(dialog -> onPickerCancelled());
+            Window window = pickerDialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                int width = Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(400));
+                window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+            }
+        }
+        if (!pickerDialog.isShowing()) {
+            pickerTimedOut = false;
+            main.removeCallbacks(pickerTimeout);
+            main.postDelayed(pickerTimeout, 15_000);
         }
         refreshPicker();
         if (!pickerDialog.isShowing()) pickerDialog.show();
@@ -326,23 +355,26 @@ public class CastActivity extends Activity {
     }
 
     private void refreshPicker() {
-        if (pickerAdapter == null || router == null) return;
-        pickerRoutes.clear();
+        if (pickerView == null || router == null) return;
+        List<CastDevicesView.Device> devices = new ArrayList<>();
+        boolean casting = isCasting();
         for (MediaRouter.RouteInfo route : router.getRoutes()) {
             if (route.isEnabled() && !route.isDefaultOrBluetooth() && route.matchesSelector(selector)) {
-                pickerRoutes.add(route);
+                boolean connecting = route.isConnecting();
+                boolean connected = !connecting && route.isSelected() && casting;
+                devices.add(new CastDevicesView.Device(route.getId(), route.getName(), route.getDescription(),
+                        connected, connecting));
             }
         }
-        pickerAdapter.clear();
-        for (MediaRouter.RouteInfo route : pickerRoutes) {
-            pickerAdapter.add(route.getName());
-        }
-        pickerAdapter.notifyDataSetChanged();
+        pickerView.setDevices(devices, devices.isEmpty() && !pickerTimedOut);
     }
 
-    private void onPickerItem(int which) {
-        if (which >= pickerRoutes.size()) return;
-        MediaRouter.RouteInfo route = pickerRoutes.get(which);
+    private void onPickerItem(String routeId) {
+        MediaRouter.RouteInfo route = null;
+        for (MediaRouter.RouteInfo candidate : router.getRoutes()) {
+            if (candidate.getId().equals(routeId)) route = candidate;
+        }
+        if (route == null) return;
         dismissPicker();
         lastRouteId = route.getId();
         CastSession current = castContext == null ? null : castContext.getSessionManager().getCurrentCastSession();
@@ -421,6 +453,7 @@ public class CastActivity extends Activity {
     }
 
     private void stopDiscovery() {
+        main.removeCallbacks(pickerTimeout);
         if (router != null) router.removeCallback(routerCallback);
     }
 

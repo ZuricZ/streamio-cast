@@ -89,6 +89,20 @@ internal val castResourcesPatch = patch {
             )
         }
 
+        // Device icon in the "Cast to" list (a TV, as in the standard Cast dialog).
+        if (!hasResourceId(ResourceType.DRAWABLE, "streamiocast_tv")) {
+            resourceFile("res/drawable/streamiocast_tv.xml", false).apply { parentFile.mkdirs() }.writeText(
+                """
+                <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                    android:width="24dp" android:height="24dp"
+                    android:viewportWidth="24" android:viewportHeight="24">
+                    <path android:fillColor="#FFFFFFFF"
+                        android:pathData="M21,3L3,3c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h5v2h8v-2h5c1.1,0 1.99,-0.9 1.99,-2L23,5c0,-1.1 -0.9,-2 -2,-2zM21,17L3,17L3,5h18v12z" />
+                </vector>
+                """.trimIndent() + "\n",
+            )
+        }
+
         // Value resources of the bundled libraries that the app does not have yet.
         // LibraryResources in the extension maps the libraries' R fields to them at runtime.
         val source = object {}.javaClass.getResourceAsStream("/stremio/cast/library-values.xml")
