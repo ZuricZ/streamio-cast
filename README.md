@@ -8,18 +8,20 @@ findings, the patch design and the order of work.
 
 ### How to use these patches
 
-Click the button below, or manually add this repo url to Morphe Manager: https://github.com/xyz-user/xyz-patches
+Click the button below, or manually add this repo url to Morphe Manager: https://github.com/ZuricZ/streamio-cast
 
-<a href="https://morphe.software/add-source?github=xyz-user/xyz-patches">
+<a href="https://morphe.software/add-source?github=ZuricZ/streamio-cast">
   <img src=".github/assets/add-to-morphe.svg" alt="Add to Morphe" height="48">
 </a>
 
 ## 🩹 Patches list
 
 <!-- PATCHES_START -->
-<!-- Do not modify this section by hand. The patch list is generated when release.yml creates a new release. -->
+> **[v1.0.0-dev.1](https://github.com/ZuricZ/streamio-cast/releases/tag/v1.0.0-dev.1)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
-#### The list of patches appears here after the first release.
+| # | App | Patches | Version | Package |
+|---|---|---|---|---|
+| 1 | [**Stremio**](PATCHES.md#stremio-comstremioone) | 1 | `2.7.0` | [`com.stremio.one`](https://play.google.com/store/apps/details?id=com.stremio.one) |
 <!-- PATCHES_END -->
 
 ## Repository layout
@@ -27,6 +29,12 @@ Click the button below, or manually add this repo url to Morphe Manager: https:/
 - `patches/`: the patches (Kotlin, Morphe patcher API). Target app in `patches/.../shared/Constants.kt`.
 - `extensions/extension/`: code merged into the patched app (the Cast hook and `CastActivity` go here).
 - `receiver-test/`: throwaway sender app to test the Cast receiver ID (step 1). Not part of the patches.
+- `testing/stremio-stand-in/`: a small R8-minified app whose external player contract builds the same
+  intent as Stremio 2.7.0, with an in-app player on libVLC and mpv stubs (backed by a VideoView, with
+  the libraries' native method names and R8 keeping only those), to test the patch without Stremio. Package `com.stremio.one.standin`, so it
+  installs next to Stremio.
+- `scripts/extract_library_values.py` (run with the mediarouter, cast-framework, cast, base and basement AARs): regenerates `patches/src/main/resources/stremio/cast/library-values.xml`
+  from the library AARs after a library update.
 
 ## Development
 
@@ -37,6 +45,50 @@ Requires a JDK (17 or newer) and the Android SDK (`ANDROID_HOME`). Build the pat
 ```
 
 The output is `patches/build/libs/patches-*.mpp`. Apply it with Morphe Desktop or Morphe Manager.
+
+To patch an APK or an APKMirror bundle directly and verify the DEX files with the SDK tools:
+
+```
+./gradlew :patches:patchApk -PpatchApkInput=/abs/path/stremio.apkm -PpatchApkOutput=/abs/path/out-unsigned.apk
+apksigner sign --ks <keystore> --out stremio-cast.apk /abs/path/out-unsigned.apk
+```
+
+Unit tests: `./gradlew :extensions:extension:testDebugUnitTest`.
+
+### How the patch works
+
+1. The bytecode hook finds Stremio's external player contract by its strings (`return_result`,
+   `startfrom`, `position`, `video/*`) and passes every intent it returns through `CastHook.wrap`.
+   The external player intent becomes an intent for `CastActivity`; others are left alone.
+2. A cast button over Stremio's own player. `CastButton` is registered from the app's Application
+   class (found through the manifest) and puts a button over the player's activity while a player
+   library reports a stream. The hooks sit at call sites of the libraries' native methods, whose
+   names R8 keeps for JNI: libVLC (`MediaPlayer.nativeSetMedia`/`nativeNewFromMedia` start a stream,
+   `nativeStop`/`nativeRelease` end it; the URL comes from `Media.nativeGetMrl`) and mpv
+   (`MPVLib.command` with `loadfile`/`stop`, and `destroy`). A tap pauses the player and opens
+   `CastActivity` at its position; closing it moves the player to where casting stopped, and plays
+   on if casting stopped. The patch log says which libraries it hooked. media3 ExoPlayer is not
+   supported yet: it has no native methods to anchor on, so it needs the real APK.
+3. `CastActivity` shows a device picker (framework dialog, MediaRouter routes for the receiver),
+   starts the Cast session, rewrites `127.0.0.1` to the phone's Wi-Fi address, loads the stream at the
+   start position, stays open as a remote control and returns the position to Stremio. "Play on this
+   phone" opens the external player Stremio would have opened. If Stremio's receiver does not start
+   or cannot play, it retries once with Google's Default Media Receiver, for that cast. When the
+   device reports that it does not know Stremio's receiver, the default one is remembered; a "Use
+   Stremio's receiver again" button undoes that.
+4. Morphe drops an extension class when the app has one of the same name, and the app's copy is
+   shrunk by R8. So the extension build gives the bundled libraries' classes their own names
+   (`IconCompat` becomes `IconCompat$$sc`, same package). It keeps the names of what is found by
+   name or cannot collide: Cast, R and platform classes, classes named in library manifests or looked
+   up by name, classes with native methods, `android.support` Parcelables, and the types in their
+   APIs. `extensions/extension/build/morphe/relocation.txt` lists them with the reason. The
+   libraries' `META-INF/services` files are renamed the same way and added to the APK. For kept
+   classes that the app also has, `SharedClasses` adds missing members when the app's copy is the
+   extension's copy minus members (same flags and code), and logs the rest.
+5. Morphe merges extension code but not library resources. The resource patch adds the manifest
+   entries and the value resources of the Cast and MediaRouter libraries. The library R classes come with
+   the extension, so their ids are wrong in Stremio; `LibraryResources.remap` sets them to Stremio's ids
+   by name at runtime, before any Cast code runs. Library UI (layouts, drawables, styles) is not used.
 
 Based on [morphe-patches-template](https://github.com/MorpheApp/morphe-patches-template). Release
 workflow notes from the template:

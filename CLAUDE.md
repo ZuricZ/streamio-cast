@@ -43,11 +43,22 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 - No anti-tamper or Play Integrity checks found. `zl.v(MainApplication)` reads `signingInfo`, but it is tied to Firebase startup code, not an enforcement check.
 - Google sign-in code is present. Re-signing breaks "Sign in with Google"; email login should be fine. The official app must be uninstalled first.
 
+## Findings: Stremio receiver (`C0CAF481`), checked 2026-12-13
+
+- Still registered: Google's app registry (`clients3.google.com/cast/chromecast/device/app?a=C0CAF481`) returns "Stremio-android", trusted, URL `https://stremio.github.io/stremio-cast-receiver/src/` (served, HTTP 200). The GitHub repo itself is not public.
+- Built on the **legacy v2 receiver SDK** (`cast_receiver.js` 2.0.0, Google's "sample player" with Stremio changes). It handles standard media-namespace LOAD:
+  - `contentType` starting with `video/` (or a `.mp4` URL) plays in a plain `<video>` element. So any `video/*` type works, and `video/mp4` is fine for MP4/MKV-in-browser streams.
+  - `.m3u8` or an HLS content type goes through hls.js (needs CORS on the stream server). `.mpd` and `.ism` use the old Media Player Library.
+  - Start position: `currentTime` from the LOAD request.
+- Subtitles: at LOAD, the first entry in `media.tracks` with `subtype: "SUBTITLES"` is fetched from its `trackContentId` (via `fetch`, so CORS applies; Stremio's `/subtitles.vtt` route serves it). Optional `offset` (ms) and `style` on that track. Later changes go through a custom message on the media namespace: `{type:"TEXT", subtype:"SUBTITLES", trackContentId, offset, style}`, the same as 1.6.13.
+- Confirmed on a device (2026-12-13, `receiver-test/`): current Chromecast firmware still runs it, and a plain MP4 LOAD plays. Keep `C0CAF481`.
+
 ## Patch design
 
 1. **Bytecode patch**: at the start of `e7` case 2 (or on its returned intent), call an extension method, for example `CastHook.wrap(Intent original, Uri uri, long pos): Intent`. When casting is enabled, return an explicit intent to the extension's `CastActivity` carrying the uri and position; otherwise return the original intent. The user turns on "play in external player" in Stremio settings to use it.
 2. **Extension (Kotlin)**:
-   - `CastOptionsProvider` (receiver ID configurable: `C0CAF481`, falling back to `CC1AD845`).
+   - `CastOptionsProvider` (receiver ID is a patch option, `C0CAF481` by default, with an automatic fallback to
+     `CC1AD845` at runtime; see `ReceiverChoice`).
    - `CastActivity`: device picker, then start the session, rewrite `127.0.0.1` to the LAN IP (use `ConnectivityManager`/`LinkProperties`; the `WifiManager` IP API is deprecated), `RemoteMediaClient.load(...)` with the position, then finish or show minimal controls.
    - Bundle `com.google.android.gms:play-services-cast-framework` and `androidx.mediarouter:mediarouter`.
 3. **Resource/manifest patch**: declare `CastActivity`, add `<meta-data android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME" android:value="...CastOptionsProvider"/>`, and inject the mediarouter/cast resources the libraries need. Morphe extensions merge code, not AAR resources. Minimize this by using a custom device picker (`MediaRouter` route list in a plain dialog) instead of `MediaRouteButton`/`MediaRouteChooserDialog`. Use `ResourcePatchContext.get(path, copy)` (arsclib layout differs from apktool).
@@ -61,6 +72,55 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 4. Fingerprint plus a no-op hook: confirm with logcat that it fires when "external player" playback starts.
 5. Extension `CastActivity` with a debrid (HTTPS) stream first, then a torrent stream (127.0.0.1 rewrite), then subtitles.
 6. Resource patch for the library resources; test on a clean install.
+
+## Status (2026-12-13)
+
+Done and checked without a device, against `testing/stremio-stand-in` (see README):
+- Patch "Cast to Chromecast" (`patches/.../cast/`), extension (`extensions/extension/`), resources.
+- `./gradlew :patches:patchApk` applies it to the stand-in, as an APK or an `.apkm` bundle (merged by the
+  patcher's own `ApkMerger`, so APKEditor is likely not needed), and the SDK DEX verifier and class hierarchy
+  check pass. Manifest, added resources and the hooked bytecode were inspected in the output.
+- Unit tests for the URL helpers pass.
+
+Not yet checked (needs a phone, a Chromecast and the real APK):
+- The fingerprint on the real Stremio 2.7.0 `e7.createIntent` (the stand-in mimics it).
+- Runtime: the R field remap, CastContext and MediaRouter with the remapped resources, the device picker,
+  `127.0.0.1` streams over Wi-Fi, and what Stremio does with the result (`position` and `duration` extras,
+  RESULT_OK).
+- Classes the extension shares with Stremio. Handled in two steps. (1) The extension build renames the bundled
+  library classes (`X` becomes `X$$sc` in the same package; see `extensions/extension/build.gradle.kts` and
+  `build/morphe/relocation.txt`). Kept: own, Cast, R and platform classes (a dex copy of `android.*` loses to the
+  real class), classes named in library manifests, strings passed to class lookups, native-method classes,
+  `android.support` Parcelables, and the supertypes and member types of those. `META-INF/services` files are
+  renamed too and added by `CastResourcesPatch`. (2) `SharedClasses` adds missing members to the app's copy of a
+  kept class only when it is the extension's copy minus members (same class flags, member flags and opcodes),
+  gives app R classes their missing fields (set by LibraryResources), and logs anything still missing. On the
+  stand-in, nothing is left. Read the log for the real APK. Not tested at runtime: whether the renamed GMS
+  basement classes (DynamiteModule, GoogleApiAvailability) work next to Stremio's own copies.
+- The player cast button (`CastButton`, `PlayerHook`, `PlayerButtonHooks.kt`). Which player library Stremio 2.7.0
+  uses is not known. Hooked at call sites of native methods (names fixed for JNI): libVLC (`nativeSetMedia`,
+  `nativeNewFromMedia`, `nativeStop`, `nativeRelease`; URL from `Media.nativeGetMrl`) and mpv (`MPVLib.command`,
+  `destroy`). libVLC ships no consumer keep rules (checked in libvlc-all 3.6.0), so its Java methods such as
+  `setMedia` may be renamed; only the natives are relied on. If the log says "no supported player library
+  found" or names media3, the button needs a hook found in the real APK: the player screen's call that starts a
+  stream, calling `CastButton.onStream(uri, adapter)` and `onStreamEnded(player)`.
+
+Findings while building it:
+- Morphe merges an extension's classes; an app class of the same name wins (`ClassMerger`), whole: none of
+  the extension's members are added to it (checked: `IconCompat` has 71 members in the extension, 14 in the
+  stand-in and 14 in the output). Library R classes
+  come with the extension, and library code reads them with `sget` (no inlined ids), so remapping the fields at
+  runtime works. R fields in the extension are not final.
+- `resourceId()` only knows the input APK's resources, not ones a patch adds, so ids cannot be fixed at patch time.
+- The resource encoder takes the type of a values file from its name: write `res/values/strings.xml`,
+  `bools.xml` and so on, not one mixed file ("Undefined entry name").
+- On the stand-in, R8 inlined `createIntent` into its caller until a keep rule stopped it. If a future Stremio
+  build inlines it the same way, the fingerprint will not match.
+- Subtitles are not wired yet: the hook only gets the stream uri and position.
+- The receiver falls back to `CC1AD845` by itself: once per cast after a session start, load or playback
+  failure (reset when the next cast starts), and for good (SharedPreferences `app.streamiocast.cast`) only when
+  the device reports APPLICATION_NOT_FOUND. CastActivity then shows "Use Stremio's receiver again".
+- The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
 
 ## References
 

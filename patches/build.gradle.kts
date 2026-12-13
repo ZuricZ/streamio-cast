@@ -32,6 +32,9 @@ dependencies {
     compileOnly(libs.gson)
     patchListGeneratorClasspath(libs.gson)
 
+    // For the patchApk task (src/test/kotlin/.../PatchApk.kt).
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+
     // Android API level 26 is the minimum API the patches are compiled for (see buildAndroid).
     signature(libs.android.api.signature) { artifact { type = "signature" } }
 }
@@ -107,6 +110,25 @@ tasks {
 
     check {
         dependsOn(checkAndroidApi)
+    }
+
+    // src/test holds the patchApk tool, not tests. Gradle 9 otherwise fails the release build.
+    test {
+        failOnNoDiscoveredTests = false
+    }
+
+    // Patches an APK with the Cast patch and verifies the DEX files with the Android SDK tools.
+    register<JavaExec>("patchApk") {
+        description = "Applies the Cast patch to -PpatchApkInput and writes -PpatchApkOutput (unsigned)"
+        group = "verification"
+        dependsOn("testClasses")
+        classpath = sourceSets["test"].runtimeClasspath
+        mainClass.set("app.streamiocast.patches.cast.PatchApkKt")
+        doFirst {
+            val apk = providers.gradleProperty("patchApkInput").orNull
+                ?: throw GradleException("patchApk requires -PpatchApkInput=/absolute/path/to/app.apk")
+            setArgs(listOfNotNull(apk, providers.gradleProperty("patchApkOutput").orNull))
+        }
     }
 
     // buildAndroid does not depend on check.
