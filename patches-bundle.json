@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-13T20:06:19",
-  "description": "## [1.2.0-dev.1](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0...v1.2.0-dev.1) (2026-12-13)\n\n### ✨ New Features\n\n* Control the TV's volume from the cast screen ([12314bc](https://github.com/ZuricZ/streamio-cast/commit/12314bcf914a7fdaf90157775f87dde2a0352fe9))",
-  "download_url": "https://github.com/ZuricZ/streamio-cast/releases/download/v1.2.0-dev.1/patches-1.2.0-dev.1.mpp",
+  "created_at": "2026-12-14T00:20:36",
+  "description": "## [1.2.0-dev.2](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.1...v1.2.0-dev.2) (2026-12-14)\n\n### ✨ New Features\n\n* Change subtitle timing and size while casting ([334dff6](https://github.com/ZuricZ/streamio-cast/commit/334dff6beaefd2494de6fad13222f9220dfd157c))",
+  "download_url": "https://github.com/ZuricZ/streamio-cast/releases/download/v1.2.0-dev.2/patches-1.2.0-dev.2.mpp",
   "signature_download_url": "",
-  "version": "1.2.0-dev.1"
+  "version": "1.2.0-dev.2"
 }
