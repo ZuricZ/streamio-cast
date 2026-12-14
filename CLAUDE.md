@@ -104,8 +104,8 @@ On a phone and Chromecast with the real Stremio 2.7.0 (patched with Morphe Manag
 external player" works, so the `e7` fingerprint, CastActivity, the device picker and the resources work. The
 cast button did not appear: its hooks were on libVLC natives, but the stream played in Stremio's ExoPlayer.
 Now the stream, position and subtitle come from Stremio's player interface `n65` (`StremioPlayerHooks.kt`,
-found by the `Track(type=` string and signatures), which covers all engines; the libVLC/mpv native hooks are
-only a fallback.
+found by the `Track(type=` string and signatures), which covers all engines. The libVLC/mpv native hooks
+were removed (2026-12-14): in 2.7.0 `n65` is always found, so they never ran.
 
 The first button was a floating overlay at the top right of the player, which covered and blocked Stremio's own
 buttons there (user report). It was removed. The button is now drawn by Stremio itself, in its control bar after
@@ -120,7 +120,7 @@ User report (2026-12-13): the button works. The user disliked the old cast scree
 "-30 s / +30 s"); it is now `CastRemoteView`, styled like Stremio's player, with a 10 s step and a dark theme.
 The device picker is `CastDevicesView` in a plain `Dialog`, styled like the standard Cast "Cast to" list
 (TV icon `drawable/streamiocast_tv` added by CastResourcesPatch, name, status line, the connected device
-highlighted, "Stop casting" while casting). Screenshots in `docs/screenshots/` were rendered with Paparazzi
+highlighted, "Stop casting" while casting). The three views share their colors, font and building blocks in `CastUi`. Screenshots in `docs/screenshots/` were rendered with Paparazzi
 (layoutlib) in a scratch project, with Stremio's drawables and fonts copied in; not committed.
 The cast screen has the TV's volume (slider and mute, `CastSession.setVolume`/`setMute`, updated by a
 `Cast.Listener`), and the phone's volume buttons change it while the screen is open (`dispatchKeyEvent`, 5 %
@@ -154,9 +154,8 @@ Not yet checked (needs a phone, a Chromecast and the real APK):
   gives app R classes their missing fields (set by LibraryResources), and logs anything still missing. On the
   stand-in, nothing is left. Read the log for the real APK. Not tested at runtime: whether the renamed GMS
   basement classes (DynamiteModule, GoogleApiAvailability) work next to Stremio's own copies.
-- Fallback when `n65` is not found (as on the stand-in): native call sites of libVLC (`nativeSetMedia`,
-  `nativeNewFromMedia`, `nativeStop`, `nativeRelease`) and mpv (static `MPVLib.command`, `destroy`). Without
-  Stremio's control bar (stand-in) there is no button; casting still works through the external player.
+- When `n65` or the control bar is not found (as on the stand-in), there is no cast button; casting still
+  works through the external player.
 
 Findings while building it:
 - Morphe merges an extension's classes; an app class of the same name wins (`ClassMerger`), whole: none of

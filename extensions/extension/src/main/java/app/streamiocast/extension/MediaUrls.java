@@ -8,8 +8,10 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 
+import java.io.UnsupportedEncodingException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.URLEncoder;
 import java.util.Locale;
 
 /**
@@ -59,8 +61,8 @@ public final class MediaUrls {
             }
         } else {
             try {
-                result = "http://" + lanIp + ":11470/subtitles.vtt?from=" + java.net.URLEncoder.encode(url, "UTF-8");
-            } catch (java.io.UnsupportedEncodingException e) {
+                result = "http://" + lanIp + ":11470/subtitles.vtt?from=" + URLEncoder.encode(url, "UTF-8");
+            } catch (UnsupportedEncodingException e) {
                 throw new IllegalStateException(e);
             }
         }
@@ -133,25 +135,25 @@ public final class MediaUrls {
     public static String lanIpv4(Context context) {
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
         if (cm == null) return null;
-        String ip = ipv4Of(cm, cm.getActiveNetwork(), true);
+        String ip = lanIpv4Of(cm, cm.getActiveNetwork());
         if (ip != null) return ip;
         // The active network can be a VPN or mobile data while Wi-Fi is still connected.
         for (Network network : cm.getAllNetworks()) {
-            ip = ipv4Of(cm, network, true);
+            ip = lanIpv4Of(cm, network);
             if (ip != null) return ip;
         }
         return null;
     }
 
-    private static String ipv4Of(ConnectivityManager cm, Network network, boolean lanOnly) {
+    private static String lanIpv4Of(ConnectivityManager cm, Network network) {
         if (network == null) return null;
         NetworkCapabilities caps = cm.getNetworkCapabilities(network);
         if (caps == null) return null;
         // A VPN network also reports the transport under it (Wi-Fi) from Android 12, but its
         // address is not reachable from the Chromecast.
-        if (lanOnly && (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
             return null;
         }
         LinkProperties props = cm.getLinkProperties(network);

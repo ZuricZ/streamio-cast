@@ -1,12 +1,11 @@
 package app.streamiocast.extension;
 
+import static app.streamiocast.extension.CastUi.FAINT;
+import static app.streamiocast.extension.CastUi.TEXT;
+import static app.streamiocast.extension.CastUi.TEXT_DIM;
+
 import android.content.Context;
-import android.content.res.ColorStateList;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
-import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,14 +16,9 @@ import java.util.Locale;
 
 /**
  * The subtitle panel of the cast screen, in the style of the "Cast to" list: the subtitle's name,
- * then timing and size, each with − and + buttons, and Reset / Done. Framework views only.
+ * then timing and size, each with − and + buttons, and Reset / Done.
  */
 final class CastSubtitlesView extends LinearLayout {
-    private static final int CARD = 0xFF1E1C26;
-    private static final int TEXT = 0xFFFFFFFF;
-    private static final int TEXT_DIM = 0x99FFFFFF;
-    private static final int BUTTON = 0x1FFFFFFF;
-
     interface Listener {
         /** @param direction -1 for earlier, 1 for later */
         void onDelayStep(int direction);
@@ -37,8 +31,6 @@ final class CastSubtitlesView extends LinearLayout {
         void onDone();
     }
 
-    private final Typeface regular;
-    private final Typeface bold;
     private final TextView name;
     private final TextView delayValue;
     private final TextView delayNote;
@@ -48,34 +40,29 @@ final class CastSubtitlesView extends LinearLayout {
 
     CastSubtitlesView(Context context, Listener listener) {
         super(context);
-        regular = font(context, "plusjakartasans_medium", Typeface.DEFAULT);
-        bold = font(context, "plusjakartasans_bold", Typeface.DEFAULT_BOLD);
         setOrientation(VERTICAL);
-        GradientDrawable card = new GradientDrawable();
-        card.setColor(CARD);
-        card.setCornerRadius(dp(24));
-        setBackground(card);
+        CastUi.styleCard(this);
         setPadding(0, 0, 0, dp(14));
 
-        TextView title = text(20, TEXT, bold);
+        TextView title = CastUi.text(context, 20, TEXT, true);
         title.setText("Subtitles");
         title.setPadding(dp(24), dp(22), dp(24), 0);
         addView(title);
-        name = text(13, TEXT_DIM, regular);
+        name = CastUi.text(context, 13, TEXT_DIM, false);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         name.setPadding(dp(24), dp(2), dp(24), dp(10));
         addView(name);
 
-        delayValue = text(16, TEXT, bold);
+        delayValue = CastUi.text(context, 16, TEXT, true);
         delayMinus = stepButton("−", "Earlier", v -> listener.onDelayStep(-1));
         delayPlus = stepButton("+", "Later", v -> listener.onDelayStep(1));
         addView(row("Timing", delayMinus, delayValue, delayPlus));
-        delayNote = text(12, TEXT_DIM, regular);
+        delayNote = CastUi.text(context, 12, TEXT_DIM, false);
         delayNote.setPadding(dp(24), 0, dp(24), dp(6));
         addView(delayNote);
 
-        sizeValue = text(16, TEXT, bold);
+        sizeValue = CastUi.text(context, 16, TEXT, true);
         addView(row("Size", stepButton("−", "Smaller", v -> listener.onSizeStep(-1)), sizeValue,
                 stepButton("+", "Bigger", v -> listener.onSizeStep(1))));
 
@@ -83,9 +70,9 @@ final class CastSubtitlesView extends LinearLayout {
         actions.setOrientation(HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
         actions.setPadding(dp(12), dp(10), dp(12), 0);
-        actions.addView(action("Reset", v -> listener.onReset()));
+        actions.addView(CastUi.textButton(context, "Reset", v -> listener.onReset()));
         actions.addView(new View(context), new LayoutParams(0, 1, 1));
-        actions.addView(action("Done", v -> listener.onDone()));
+        actions.addView(CastUi.textButton(context, "Done", v -> listener.onDone()));
         addView(actions);
     }
 
@@ -112,7 +99,7 @@ final class CastSubtitlesView extends LinearLayout {
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(24), dp(6), dp(20), dp(6));
-        TextView labelView = text(16, TEXT, regular);
+        TextView labelView = CastUi.text(getContext(), 16, TEXT, false);
         labelView.setText(label);
         row.addView(labelView, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.addView(minus, new LayoutParams(dp(44), dp(44)));
@@ -123,53 +110,18 @@ final class CastSubtitlesView extends LinearLayout {
     }
 
     private View stepButton(String label, String description, OnClickListener click) {
-        TextView view = text(22, TEXT, bold);
+        TextView view = CastUi.text(getContext(), 22, TEXT, true);
         view.setText(label);
         view.setGravity(Gravity.CENTER);
         view.setContentDescription(description);
         view.setIncludeFontPadding(false);
         view.setPadding(0, 0, 0, dp(2));
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(BUTTON);
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), circle, null));
+        view.setBackground(CastUi.ripple(CastUi.circle(FAINT), null));
         view.setOnClickListener(click);
         return view;
-    }
-
-    private TextView action(String label, OnClickListener click) {
-        TextView view = text(14, CastRemoteView.ACCENT, bold);
-        view.setText(label);
-        view.setGravity(Gravity.CENTER);
-        view.setMinHeight(dp(48));
-        view.setPadding(dp(12), 0, dp(12), 0);
-        GradientDrawable mask = new GradientDrawable();
-        mask.setColor(0xFFFFFFFF);
-        mask.setCornerRadius(dp(20));
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, mask));
-        view.setOnClickListener(click);
-        return view;
-    }
-
-    private TextView text(int sp, int color, Typeface typeface) {
-        TextView view = new TextView(getContext());
-        view.setTextSize(sp);
-        view.setTextColor(color);
-        view.setTypeface(typeface);
-        return view;
-    }
-
-    private static Typeface font(Context context, String name, Typeface fallback) {
-        try {
-            int id = context.getResources().getIdentifier(name, "font", context.getPackageName());
-            if (id != 0) return context.getResources().getFont(id);
-        } catch (RuntimeException e) {
-            Log.w(CastHook.TAG, "Font " + name + " failed", e);
-        }
-        return fallback;
     }
 
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return CastUi.dp(getContext(), value);
     }
 }
