@@ -13,7 +13,7 @@ private const val NS_ANDROID = "android"
 internal var applicationClassType: String? = null
 
 /**
- * Manifest entries and library resources for the Cast extension.
+ * Manifest entries, icons and library resources for the Cast extension.
  */
 internal val castResourcesPatch = patch {
     execute {
@@ -26,7 +26,7 @@ internal val castResourcesPatch = patch {
             }
 
             application.appendChild("activity") {
-                setAttribute("$NS_ANDROID:name", EXTENSION_CAST_ACTIVITY_NAME)
+                setAttribute("$NS_ANDROID:name", extensionClassName("CastActivity"))
                 setAttribute("$NS_ANDROID:exported", "false")
                 setAttribute("$NS_ANDROID:theme", "@android:style/Theme.DeviceDefault.NoActionBar")
                 setAttribute("$NS_ANDROID:label", "Cast")
@@ -36,7 +36,7 @@ internal val castResourcesPatch = patch {
             // Read by CastContext to create the CastOptions.
             application.appendChild("meta-data") {
                 setAttribute("$NS_ANDROID:name", "com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME")
-                setAttribute("$NS_ANDROID:value", EXTENSION_CAST_OPTIONS_PROVIDER_NAME)
+                setAttribute("$NS_ANDROID:value", extensionClassName("CastOptionsProvider"))
             }
 
             // From the manifest of play-services-basement. Play services checks it before it loads the

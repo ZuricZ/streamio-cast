@@ -51,9 +51,7 @@ dependencies {
     // the castResourcesPatch adds the value resources and LibraryResources remaps the ids at runtime.
     implementation("com.google.android.gms:play-services-cast-framework:23.0.0")
     implementation("androidx.mediarouter:mediarouter:1.9.0")
-}
 
-dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
