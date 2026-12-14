@@ -53,11 +53,11 @@ screen first, with **Play on this phone** to play it on the phone instead.
 ## Patches
 
 <!-- PATCHES_START -->
-> **[v1.2.0-dev.1](https://github.com/ZuricZ/streamio-cast/releases/tag/v1.2.0-dev.1)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.2.0-dev.2](https://github.com/ZuricZ/streamio-cast/releases/tag/v1.2.0-dev.2)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
-| 1 | [**Stremio**](PATCHES.md#stremio-comstremioone) | 1 | `2.7.0` | [`com.stremio.one`](https://play.google.com/store/apps/details?id=com.stremio.one) |
+| 1 | <img src="https://publicmetadata.co.uk/com.stremio.one" width="24" height="24" align="absmiddle" alt=""> [**Stremio**](PATCHES.md#stremio-comstremioone) | 1 | `2.7.0` | [`com.stremio.one`](https://play.google.com/store/apps/details?id=com.stremio.one) |
 <!-- PATCHES_END -->
 
 ## Development

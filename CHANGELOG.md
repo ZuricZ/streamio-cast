@@ -1,3 +1,9 @@
+## [1.2.0-dev.2](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.1...v1.2.0-dev.2) (2026-12-14)
+
+### ✨ New Features
+
+* Change subtitle timing and size while casting ([334dff6](https://github.com/ZuricZ/streamio-cast/commit/334dff6beaefd2494de6fad13222f9220dfd157c))
+
 ## [1.2.0-dev.1](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0...v1.2.0-dev.1) (2026-12-13)
 
 ### ✨ New Features
