@@ -133,7 +133,7 @@ message without a link and with the current offset would clear the subtitles. Go
 `setTextTrackStyle` (font scale); its timing is fixed in the subtitle link when the stream loads.
 Not yet tried on the device: the volume controls, the subtitle controls, subtitles.
 
-Done and checked without a device, against `testing/stremio-stand-in` (see README):
+Done and checked without a device, against `testing/stremio-stand-in` (see docs/DEVELOPMENT.md):
 - Patch "Cast to Chromecast" (`patches/.../cast/`), extension (`extensions/extension/`), resources.
 - `./gradlew :patches:patchApk` applies it to the stand-in, as an APK or an `.apkm` bundle (merged by the
   patcher's own `ApkMerger`, so APKEditor is likely not needed), and the SDK DEX verifier and class hierarchy
