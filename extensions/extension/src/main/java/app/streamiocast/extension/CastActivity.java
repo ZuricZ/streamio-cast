@@ -5,16 +5,12 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.KeyEvent;
-import android.view.Window;
-import android.view.WindowManager;
 
 import androidx.mediarouter.media.MediaRouteSelector;
 import androidx.mediarouter.media.MediaRouter;
@@ -28,6 +24,7 @@ import com.google.android.gms.cast.MediaMetadata;
 import com.google.android.gms.cast.MediaSeekOptions;
 import com.google.android.gms.cast.MediaStatus;
 import com.google.android.gms.cast.MediaTrack;
+import com.google.android.gms.cast.TextTrackStyle;
 import com.google.android.gms.cast.framework.CastContext;
 import com.google.android.gms.cast.framework.CastSession;
 import com.google.android.gms.cast.framework.SessionManager;
@@ -39,22 +36,27 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 /**
- * Started instead of an external player (see {@link CastHook}). Lets the user pick a Cast device,
- * loads the stream there and stays open as a small remote control. When it closes, it returns the
- * last position to Stremio like an external player does.
- * <p>
- * Uses only framework views and dialogs: the bundled libraries' layouts, drawables and styles are
- * not in the patched app.
+ * Opened by the cast button in Stremio's player ({@link CastButton}) or instead of an external
+ * player ({@link CastHook}). Lets the user pick a Cast device, loads the stream there and stays
+ * open as the remote control. When it closes, it returns the last position to Stremio like an
+ * external player does.
  */
 public class CastActivity extends Activity {
     /** Stremio's default seek time for its skip buttons. */
     private static final long SEEK_STEP_MS = 10_000;
     private static final long SUBTITLE_TRACK_ID = 1;
     private static final double VOLUME_STEP = 0.05;
+    private static final long SUBTITLE_DELAY_STEP_MS = 250;
+    private static final long SUBTITLE_DELAY_MAX_MS = 60_000;
+    private static final int[] SUBTITLE_SIZES = {50, 75, 100, 125, 150, 175, 200};
+    private static final String KEY_SUBTITLE_SIZE = "subtitle_size";
+    /** Stremio's receiver's default subtitle size, for 100 %. */
+    private static final double RECEIVER_FONT_EM = 3.0;
     private static final String MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media";
     private static final int REQUEST_PHONE_PLAYER = 1;
 
@@ -64,15 +66,22 @@ public class CastActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private Uri streamUri;
-    private long startPositionMs;
     private Intent originalIntent;
-    /** Opened by the cast button over Stremio's player. */
+    /** Opened by the cast button in Stremio's player. */
     private boolean fromPlayer;
     /** Subtitle that Stremio's player showed, with a link; null for none. */
     private String subtitleUrl;
     private String subtitleLabel;
     private String subtitleLanguage;
     private long subtitleDelayMs;
+    /** The delay Stremio's player had, for Reset. */
+    private long playerSubtitleDelayMs;
+    private int subtitleSizePercent = 100;
+    /** Subtitle link the TV got, and whether it went to Stremio's receiver; null for none. */
+    private String castSubtitle;
+    private boolean castSubtitleToStremio;
+    private Dialog subtitlesDialog;
+    private CastSubtitlesView subtitlesView;
 
     private CastContext castContext;
     private MediaRouter router;
@@ -185,9 +194,11 @@ public class CastActivity extends Activity {
                 main.postDelayed(() -> selectRoute(routeId), 500);
                 return;
             }
+            if (subtitlesDialog != null) subtitlesDialog.dismiss();
             if (remote != null) {
                 remote.setDevice(null);
                 remote.setVolume(-1, false);
+                remote.setSubtitlesVisible(false);
                 remote.setBuffering(false);
                 remote.setPlaying(false);
             }
@@ -232,18 +243,19 @@ public class CastActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(CastRemoteView.BACKGROUND);
-        getWindow().setNavigationBarColor(CastRemoteView.BACKGROUND);
+        getWindow().setStatusBarColor(CastUi.BACKGROUND);
+        getWindow().setNavigationBarColor(CastUi.BACKGROUND);
         Intent intent = getIntent();
         streamUri = intent.getData();
-        startPositionMs = intent.getLongExtra(CastHook.EXTRA_POSITION_MS, 0);
-        lastPositionMs = startPositionMs;
+        lastPositionMs = intent.getLongExtra(CastHook.EXTRA_POSITION_MS, 0);
         originalIntent = intent.getParcelableExtra(CastHook.EXTRA_ORIGINAL_INTENT);
         fromPlayer = intent.getBooleanExtra(CastHook.EXTRA_FROM_PLAYER, false);
         subtitleUrl = intent.getStringExtra(CastHook.EXTRA_SUBTITLE_URL);
         subtitleLabel = intent.getStringExtra(CastHook.EXTRA_SUBTITLE_LABEL);
         subtitleLanguage = intent.getStringExtra(CastHook.EXTRA_SUBTITLE_LANGUAGE);
         subtitleDelayMs = intent.getLongExtra(CastHook.EXTRA_SUBTITLE_DELAY_MS, 0);
+        playerSubtitleDelayMs = subtitleDelayMs;
+        subtitleSizePercent = ReceiverChoice.prefs(this).getInt(KEY_SUBTITLE_SIZE, 100);
 
         if (streamUri == null) {
             finish();
@@ -252,7 +264,7 @@ public class CastActivity extends Activity {
 
         buildUi();
         updateReceiverButton();
-        // However the activity closes (back, gesture, Close), Stremio gets the last position.
+        // However the activity closes, Stremio gets the last position.
         updateResult();
         setStatus("Looking for Cast devices…");
 
@@ -291,10 +303,9 @@ public class CastActivity extends Activity {
         SessionManager sessions = context.getSessionManager();
         sessions.addSessionManagerListener(sessionListener, CastSession.class);
         CastSession current = sessions.getCurrentCastSession();
-        boolean sessionActive = current != null && (current.isConnected() || current.isConnecting() || current.isResuming());
         // A fallback after a playback error was for that cast only.
         ReceiverChoice.newCast();
-        if (!sessionActive) ReceiverChoice.apply(this, context);
+        if (!isActive(current)) ReceiverChoice.apply(this, context);
         updateReceiverButton();
         if (current != null && current.isConnected()) {
             loadOn(current);
@@ -336,16 +347,8 @@ public class CastActivity extends Activity {
                     pickerDialog.cancel();
                 }
             });
-            pickerDialog = new Dialog(this);
-            pickerDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-            pickerDialog.setContentView(pickerView);
+            pickerDialog = CastUi.dialog(this, pickerView);
             pickerDialog.setOnCancelListener(dialog -> onPickerCancelled());
-            Window window = pickerDialog.getWindow();
-            if (window != null) {
-                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                int width = Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(400));
-                window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
-            }
         }
         if (!pickerDialog.isShowing()) {
             pickerTimedOut = false;
@@ -354,7 +357,7 @@ public class CastActivity extends Activity {
         }
         refreshPicker();
         if (!pickerDialog.isShowing()) pickerDialog.show();
-        setStatus("Pick a device.");
+        setStatus("Pick a device");
     }
 
     private void ensureRouter() {
@@ -436,8 +439,7 @@ public class CastActivity extends Activity {
         String routeId = lastRouteId != null ? lastRouteId : router.getSelectedRoute().getId();
         selector = null;
         loadedSessionId = null;
-        CastSession session = castContext.getSessionManager().getCurrentCastSession();
-        boolean hadSession = session != null && (session.isConnected() || session.isConnecting() || session.isResuming());
+        boolean hadSession = isCasting();
         // Set before the receiver changes: changing it ends the session, and onSessionEnded reconnects.
         if (hadSession) {
             reselectRouteId = routeId;
@@ -470,8 +472,10 @@ public class CastActivity extends Activity {
     }
 
     private boolean isCasting() {
-        if (castContext == null) return false;
-        CastSession session = castContext.getSessionManager().getCurrentCastSession();
+        return castContext != null && isActive(castContext.getSessionManager().getCurrentCastSession());
+    }
+
+    private static boolean isActive(CastSession session) {
         return session != null && (session.isConnected() || session.isConnecting() || session.isResuming());
     }
 
@@ -521,12 +525,16 @@ public class CastActivity extends Activity {
         boolean stremioReceiver = !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(session));
         // Stremio's receiver applies the delay itself (sendSubtitle); for Google's the server does.
         String subtitle = MediaUrls.subtitleUrl(subtitleUrl, lanIp, stremioReceiver ? 0 : subtitleDelayMs);
+        castSubtitle = subtitle;
+        castSubtitleToStremio = stremioReceiver;
+        remote.setSubtitlesVisible(subtitle != null);
+        refreshSubtitlesPanel();
 
         MediaInfo current = client.getMediaInfo();
         if (current != null && castUrl.equals(current.getContentId())) {
             client.play();
             if (stremioReceiver) sendSubtitle(session, subtitle);
-            setStatus("Playing.");
+            setStatus("Playing");
             return;
         }
 
@@ -552,6 +560,7 @@ public class CastActivity extends Activity {
             List<MediaTrack> tracks = new ArrayList<>();
             tracks.add(track);
             infoBuilder.setMediaTracks(tracks);
+            infoBuilder.setTextTrackStyle(textTrackStyle());
             requestBuilder.setActiveTrackIds(new long[]{SUBTITLE_TRACK_ID});
         }
         MediaLoadRequestData request = requestBuilder.setMediaInfo(infoBuilder.build()).build();
@@ -561,7 +570,7 @@ public class CastActivity extends Activity {
         client.load(request).setResultCallback(result -> {
             if (result.getStatus().isSuccess()) {
                 if (stremioReceiver) sendSubtitle(session, subtitle);
-                setStatus("Playing.");
+                setStatus("Playing");
             } else {
                 String reason = CastStatusCodes.getStatusCodeString(result.getStatus().getStatusCode());
                 Log.w(CastHook.TAG, "Load failed: " + reason);
@@ -591,7 +600,8 @@ public class CastActivity extends Activity {
                     .put("type", "TEXT")
                     .put("subtype", "SUBTITLES")
                     .put("trackContentId", url)
-                    .put("offset", subtitleDelayMs);
+                    .put("offset", subtitleDelayMs)
+                    .put("style", new JSONObject().put("fontSize", receiverFontSize()));
             Log.i(CastHook.TAG, "Subtitles " + url + " with offset " + subtitleDelayMs + " ms");
             session.sendMessage(MEDIA_NAMESPACE, message.toString()).setResultCallback(status -> {
                 if (!status.isSuccess()) Log.w(CastHook.TAG, "Subtitle message failed: " + status);
@@ -637,7 +647,7 @@ public class CastActivity extends Activity {
                         if (!tryFallback("playback error", false)) showError("The Cast device could not play the stream.");
                     }
                 } else if (status.getIdleReason() == MediaStatus.IDLE_REASON_FINISHED) {
-                    setStatus("Finished.");
+                    setStatus("Finished");
                 }
                 break;
             default:
@@ -648,6 +658,78 @@ public class CastActivity extends Activity {
     private void updateProgress() {
         if (remote != null) remote.setProgress(lastPositionMs, durationMs);
     }
+
+    // region Subtitle timing and size
+
+    private void showSubtitles() {
+        if (isGone() || castSubtitle == null) return;
+        if (subtitlesDialog == null) {
+            subtitlesView = new CastSubtitlesView(this, new CastSubtitlesView.Listener() {
+                @Override
+                public void onDelayStep(int direction) {
+                    long delay = subtitleDelayMs + direction * SUBTITLE_DELAY_STEP_MS;
+                    subtitleDelayMs = Math.max(-SUBTITLE_DELAY_MAX_MS, Math.min(SUBTITLE_DELAY_MAX_MS, delay));
+                    applySubtitleSettings();
+                }
+
+                @Override
+                public void onSizeStep(int direction) {
+                    int index = 0;
+                    while (index < SUBTITLE_SIZES.length - 1 && SUBTITLE_SIZES[index] < subtitleSizePercent) index++;
+                    index = Math.max(0, Math.min(SUBTITLE_SIZES.length - 1, index + direction));
+                    subtitleSizePercent = SUBTITLE_SIZES[index];
+                    applySubtitleSettings();
+                }
+
+                @Override
+                public void onReset() {
+                    subtitleDelayMs = playerSubtitleDelayMs;
+                    subtitleSizePercent = 100;
+                    applySubtitleSettings();
+                }
+
+                @Override
+                public void onDone() {
+                    subtitlesDialog.dismiss();
+                }
+            });
+            subtitlesDialog = CastUi.dialog(this, subtitlesView);
+        }
+        refreshSubtitlesPanel();
+        if (!subtitlesDialog.isShowing()) subtitlesDialog.show();
+    }
+
+    private void refreshSubtitlesPanel() {
+        if (subtitlesView == null) return;
+        String name = subtitleLabel != null ? subtitleLabel : subtitleLanguage;
+        subtitlesView.setValues(name, subtitleDelayMs, castSubtitleToStremio, subtitleSizePercent);
+    }
+
+    /** Sends the timing and size to the TV: Stremio's receiver takes both live, Google's the size. */
+    private void applySubtitleSettings() {
+        ReceiverChoice.prefs(this).edit().putInt(KEY_SUBTITLE_SIZE, subtitleSizePercent).apply();
+        refreshSubtitlesPanel();
+        CastSession session = connectedSession();
+        if (session == null || castSubtitle == null) return;
+        if (castSubtitleToStremio) {
+            sendSubtitle(session, castSubtitle);
+        } else {
+            RemoteMediaClient client = session.getRemoteMediaClient();
+            if (client != null) client.setTextTrackStyle(textTrackStyle());
+        }
+    }
+
+    private String receiverFontSize() {
+        return String.format(Locale.ROOT, "%.2fem", RECEIVER_FONT_EM * subtitleSizePercent / 100.0);
+    }
+
+    private TextTrackStyle textTrackStyle() {
+        TextTrackStyle style = TextTrackStyle.fromSystemSettings(this);
+        style.setFontScale(subtitleSizePercent / 100f);
+        return style;
+    }
+
+    // endregion
 
     private CastSession connectedSession() {
         if (castContext == null) return null;
@@ -665,9 +747,10 @@ public class CastActivity extends Activity {
         remote.setVolume(session.getVolume(), session.isMute());
     }
 
-    private void setVolume(double level) {
+    /** @return The level set, 0 to 1, or -1 without a connected device. */
+    private double setVolume(double level) {
         CastSession session = connectedSession();
-        if (session == null) return;
+        if (session == null) return -1;
         level = Math.max(0, Math.min(1, level));
         try {
             if (session.isMute() && level > 0) session.setMute(false);
@@ -675,19 +758,29 @@ public class CastActivity extends Activity {
         } catch (Exception e) {
             Log.w(CastHook.TAG, "Volume failed", e);
         }
+        return level;
+    }
+
+    private void toggleMute() {
+        CastSession session = connectedSession();
+        if (session == null) return;
+        try {
+            session.setMute(!session.isMute());
+        } catch (Exception e) {
+            Log.w(CastHook.TAG, "Mute failed", e);
+        }
     }
 
     /** While casting, the phone's volume buttons change the TV's volume, as in other Cast apps. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
-        if ((key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN) && connectedSession() != null) {
+        CastSession session = connectedSession();
+        if ((key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN) && session != null) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 double step = key == KeyEvent.KEYCODE_VOLUME_UP ? VOLUME_STEP : -VOLUME_STEP;
-                CastSession session = connectedSession();
-                double level = Math.max(0, Math.min(1, session.getVolume() + step));
-                setVolume(level);
-                if (remote != null) remote.setVolume(level, false);
+                double level = setVolume(session.getVolume() + step);
+                if (remote != null && level >= 0) remote.setVolume(level, false);
             }
             return true;
         }
@@ -696,9 +789,12 @@ public class CastActivity extends Activity {
 
     private void seekBy(long deltaMs) {
         RemoteMediaClient client = client();
-        if (client == null) return;
-        long target = Math.max(0, client.getApproximateStreamPosition() + deltaMs);
-        client.seek(new MediaSeekOptions.Builder().setPosition(target).build());
+        if (client != null) seekTo(client.getApproximateStreamPosition() + deltaMs);
+    }
+
+    private void seekTo(long positionMs) {
+        RemoteMediaClient client = client();
+        if (client != null) client.seek(new MediaSeekOptions.Builder().setPosition(Math.max(0, positionMs)).build());
     }
 
     private void togglePlayback() {
@@ -792,6 +888,7 @@ public class CastActivity extends Activity {
         main.removeCallbacksAndMessages(null);
         if (pickerDialog != null) pickerDialog.dismiss();
         if (errorDialog != null) errorDialog.dismiss();
+        if (subtitlesDialog != null) subtitlesDialog.dismiss();
         if (attachedClient != null) {
             attachedClient.unregisterCallback(mediaCallback);
             attachedClient.removeProgressListener(progressListener);
@@ -829,8 +926,7 @@ public class CastActivity extends Activity {
 
             @Override
             public void onSeekTo(long positionMs) {
-                RemoteMediaClient client = client();
-                if (client != null) client.seek(new MediaSeekOptions.Builder().setPosition(positionMs).build());
+                seekTo(positionMs);
             }
 
             @Override
@@ -859,24 +955,19 @@ public class CastActivity extends Activity {
             }
 
             @Override
+            public void onSubtitles() {
+                showSubtitles();
+            }
+
+            @Override
             public void onToggleMute() {
-                CastSession session = connectedSession();
-                if (session == null) return;
-                try {
-                    session.setMute(!session.isMute());
-                } catch (Exception e) {
-                    Log.w(CastHook.TAG, "Mute failed", e);
-                }
+                toggleMute();
             }
         });
         remote.setTitle(MediaUrls.titleFrom(streamUri));
         remote.setDevice(null);
-        remote.setProgress(startPositionMs, 0);
+        remote.setProgress(lastPositionMs, 0);
         setContentView(remote);
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private static String appIdOf(CastSession session) {
