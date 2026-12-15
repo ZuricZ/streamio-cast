@@ -126,7 +126,8 @@ public class DlnaXmlTest {
         assertEquals("video/x-matroska", DlnaXml.mimeType("video/x-mkv; charset=binary", "http://h/1/2"));
         assertEquals("video/mp4", DlnaXml.mimeType("application/octet-stream", "http://h/1/2"));
         assertEquals("video/x-matroska", DlnaXml.mimeType(null, "http://h/movie.mkv?x=1"));
-        assertEquals("video/mp4", DlnaXml.mimeType(null, "http://h/hls/master.m3u8"));
+        assertEquals("application/x-mpegurl", DlnaXml.mimeType(null, "http://h/hls/master.m3u8"));
+        assertEquals("video/mp4", DlnaXml.mimeType(null, "http://h/manifest.mpd"));
     }
 
     @Test

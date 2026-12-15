@@ -177,7 +177,7 @@ final class DlnaXml {
             if (type.startsWith("video/")) return type;
         }
         String guessed = MediaUrls.guessContentType(url);
-        return guessed.startsWith("video/") ? guessed : "video/mp4";
+        return guessed.startsWith("video/") || guessed.equals("application/x-mpegurl") ? guessed : "video/mp4";
     }
 
     /** {@code H:MM:SS} for UPnP, from milliseconds. */

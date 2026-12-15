@@ -88,6 +88,10 @@ public class CastActivity extends Activity {
         volatile int seekAttempts;
         volatile boolean playing;
         volatile boolean sawPlaying;
+        /** Polls whose position to ignore after a seek: the TV still reports the old one. */
+        volatile int skipPositionPolls;
+        /** Stopped or finished on the TV, or the TV stopped answering: the next cast shows the picker. */
+        boolean ended;
         int pollsWithoutPlaying;
         boolean startWarningShown;
 
@@ -213,6 +217,11 @@ public class CastActivity extends Activity {
 
         @Override
         public void onSessionResumed(CastSession session, boolean wasSuspended) {
+            if (dlnaSession != null && !dlnaSession.ended) {
+                // A saved Cast session came back while a TV plays: the TV was picked, leave the Chromecast.
+                if (castContext != null) castContext.getSessionManager().endCurrentSession(true);
+                return;
+            }
             loadOn(session);
         }
 
@@ -313,9 +322,13 @@ public class CastActivity extends Activity {
         // However the activity closes, Stremio gets the last position.
         updateResult();
         setStatus("Looking for devices…");
-        // TVs answer in about a second, so the search starts before the Cast framework is ready.
-        startDlnaDiscovery();
-        if (dlnaSession != null) resumeDlna();
+        if (dlnaSession != null && dlnaSession.ended) dlnaSession = null;
+        if (dlnaSession != null) {
+            resumeDlna();
+        } else {
+            // TVs answer in about a second, so the search starts before the Cast framework is ready.
+            startDlnaDiscovery();
+        }
 
         // Remapping walks a few thousand fields, so it runs off the main thread, before any
         // Cast or MediaRouter class reads its resources.
@@ -361,8 +374,9 @@ public class CastActivity extends Activity {
         ReceiverChoice.newCast();
         if (!isActive(current)) ReceiverChoice.apply(this, context);
         updateReceiverButton();
-        if (dlnaSession != null) {
-            // Playing on a TV: resumeDlna took over.
+        if (dlnaSession != null && !dlnaSession.ended) {
+            // Playing on a TV: resumeDlna took over, and the TV search is not needed.
+            stopDlnaDiscovery();
             return;
         } else if (current != null && current.isConnected()) {
             loadOn(current);
@@ -549,7 +563,7 @@ public class CastActivity extends Activity {
 
     /** Casting to a Chromecast or a DLNA TV. */
     private boolean isCasting() {
-        return dlnaSession != null || isCastSessionActive();
+        return dlnaSession != null && !dlnaSession.ended || isCastSessionActive();
     }
 
     private boolean isCastSessionActive() {
@@ -964,7 +978,7 @@ public class CastActivity extends Activity {
     }
 
     private void updateReceiverButton() {
-        if (remote != null) remote.setReceiverButtonVisible(ReceiverChoice.isRemembered(this));
+        if (remote != null) remote.setReceiverButtonVisible(dlnaSession == null && ReceiverChoice.isRemembered(this));
     }
 
     private void setStatus(String text) {
@@ -1036,6 +1050,7 @@ public class CastActivity extends Activity {
         if (session.source.equals(streamUri.toString())) {
             remote.setDevice(session.client.renderer.name);
             remote.setSubtitlesVisible(false);
+            remote.setReceiverButtonVisible(false);
             setStatus("Reconnecting…");
             startDlnaPolling();
         } else {
@@ -1047,7 +1062,7 @@ public class CastActivity extends Activity {
         dismissPicker();
         if (castContext != null && isCastSessionActive()) castContext.getSessionManager().endCurrentSession(true);
         DlnaSession current = dlnaSession;
-        if (current != null && current.client.renderer.id.equals(renderer.id)
+        if (current != null && !current.ended && current.client.renderer.id.equals(renderer.id)
                 && current.source.equals(streamUri.toString())) {
             // Already playing this stream there.
             startDlnaPolling();
@@ -1061,7 +1076,7 @@ public class CastActivity extends Activity {
         String url = streamUri.toString();
         String lanIp = MediaUrls.lanIpv4(this);
         if (lanIp == null && MediaUrls.isLoopback(url)) {
-            dlnaSession = null;
+            stopDlna(true);
             showError("Connect the phone to Wi-Fi: the TV cannot reach this stream otherwise.");
             return;
         }
@@ -1143,8 +1158,12 @@ public class CastActivity extends Activity {
             IOException error = null;
             try {
                 state = session.client.transportState();
-                position = session.client.position();
                 if ("PLAYING".equals(state) && session.pendingSeekMs > 0) startPosition(session);
+                position = session.client.position();
+                if (session.skipPositionPolls > 0) {
+                    session.skipPositionPolls--;
+                    position = null;
+                }
             } catch (IOException e) {
                 error = e;
             }
@@ -1174,6 +1193,7 @@ public class CastActivity extends Activity {
         }
         try {
             session.client.seek(target);
+            session.skipPositionPolls = 2;
             session.pendingSeekMs = 0;
         } catch (IOException e) {
             Log.w(CastHook.TAG, "DLNA: start position refused", e);
@@ -1190,6 +1210,7 @@ public class CastActivity extends Activity {
         if (error != null) {
             if (++dlnaPollFailures == 5) {
                 Log.w(CastHook.TAG, "DLNA: " + name + " does not answer", error);
+                session.ended = true;
                 setStatus(name + " does not answer.");
             }
             return;
@@ -1214,6 +1235,7 @@ public class CastActivity extends Activity {
             case "PLAYING":
                 session.playing = true;
                 session.sawPlaying = true;
+                session.ended = false;
                 setStatus("Playing");
                 remote.setBuffering(false);
                 remote.setPlaying(true);
@@ -1221,6 +1243,7 @@ public class CastActivity extends Activity {
             case "PAUSED_PLAYBACK":
                 session.playing = false;
                 session.sawPlaying = true;
+                session.ended = false;
                 setStatus("Paused");
                 remote.setBuffering(false);
                 remote.setPlaying(false);
@@ -1234,6 +1257,7 @@ public class CastActivity extends Activity {
                 session.playing = false;
                 remote.setPlaying(false);
                 if (session.sawPlaying) {
+                    session.ended = true;
                     remote.setBuffering(false);
                     boolean finished = durationMs > 0 && lastPositionMs >= durationMs - 30_000;
                     setStatus(finished ? "Finished" : "Stopped on " + name + ".");
@@ -1273,6 +1297,7 @@ public class CastActivity extends Activity {
         DLNA_IO.execute(() -> {
             try {
                 session.client.seek(target);
+                session.skipPositionPolls = 2;
             } catch (IOException e) {
                 Log.w(CastHook.TAG, "DLNA: seek failed", e);
                 main.post(() -> {
@@ -1324,6 +1349,7 @@ public class CastActivity extends Activity {
         if (session == null) return;
         dlnaSession = null;
         main.removeCallbacks(dlnaPoll);
+        updateReceiverButton();
         if (stopTv) {
             DLNA_IO.execute(() -> {
                 try {

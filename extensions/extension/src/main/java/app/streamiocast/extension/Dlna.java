@@ -169,11 +169,11 @@ final class Dlna {
     /** Controls one renderer. */
     static final class Client {
         final DlnaXml.Renderer renderer;
-        private final Network network;
+        private final Context context;
 
         Client(Context context, DlnaXml.Renderer renderer) {
             this.renderer = renderer;
-            this.network = MediaUrls.lanNetwork(context.getApplicationContext());
+            this.context = context.getApplicationContext();
         }
 
         void load(String url, String title, String mimeType) throws IOException {
@@ -274,7 +274,8 @@ final class Dlna {
         private String soap(String url, String serviceType, String action, Map<String, String> args)
                 throws IOException {
             byte[] body = DlnaXml.soapBody(serviceType, action, args).getBytes(StandardCharsets.UTF_8);
-            HttpURLConnection c = open(url, network);
+            // Looked up each time: after Wi-Fi reconnects, the old Network no longer works.
+            HttpURLConnection c = open(url, MediaUrls.lanNetwork(context));
             try {
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
