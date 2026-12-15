@@ -1,3 +1,13 @@
+## [1.2.0-dev.5](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.4...v1.2.0-dev.5) (2026-12-15)
+
+### ✨ New Features
+
+* say why a Chromecast could not play ([506c897](https://github.com/ZuricZ/streamio-cast/commit/506c89720b354128d6ce8c2ef52c3e55d580f232))
+
+### 🐛 Bug Fixes
+
+* **dlna:** find TVs that answer only some searches ([d97e4a4](https://github.com/ZuricZ/streamio-cast/commit/d97e4a4ed63f45ce98ba7196a2a3c07f9a0056ce))
+
 ## [1.2.0-dev.4](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.3...v1.2.0-dev.4) (2026-12-15)
 
 ### ✨ New Features

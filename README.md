@@ -59,7 +59,7 @@ open the cast screen instead, with **Play on this phone** to go on to the extern
 ## Patches
 
 <!-- PATCHES_START -->
-> **[v1.2.0-dev.4](https://github.com/ZuricZ/streamio-cast/releases/tag/v1.2.0-dev.4)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.2.0-dev.5](https://github.com/ZuricZ/streamio-cast/releases/tag/v1.2.0-dev.5)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
