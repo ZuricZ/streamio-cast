@@ -1,3 +1,9 @@
+## [1.2.0-dev.3](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.2...v1.2.0-dev.3) (2026-12-15)
+
+### 🐛 Bug Fixes
+
+* leave Stremio's external player alone when the cast button is added ([d8ae66b](https://github.com/ZuricZ/streamio-cast/commit/d8ae66b761e539579e3836af97586af6af2e70d5))
+
 ## [1.2.0-dev.2](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.1...v1.2.0-dev.2) (2026-12-14)
 
 ### ✨ New Features
