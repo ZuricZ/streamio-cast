@@ -40,6 +40,12 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 - **Hook point**: the external-player `ActivityResultContract` in `defpackage/e7.java`, `createIntent` switch **case 2**. Input `i12 { Uri a; long b /*position*/ }`. Logic: if the host is `youtube.com`, return a VIEW intent; otherwise `Intent(ACTION_VIEW)` with extras `return_result=true`, `startfrom=(int)pos`, `position=(int)pos`, `setDataAndType(uri, "video/*")`.
   - Fingerprint on strings: `"return_result"`, `"startfrom"`, `"position"`, `"video/*"`, `"youtube.com"`. Obfuscated names (`e7`, `i12`) will change between versions; the strings should not.
   - The metadata available at this point is only the URI and position. Title and poster would need another hook (optional).
+- `server.js` (4.23.0) has desktop Stremio's whole casting module (SSDP/DLNA, mDNS/Chromecast with receiver
+  `74B9F456`, `/casting/` API), but mounts it only when `"android" !== process.platform`, so on the phone
+  `/casting/` is "Cannot GET" (checked on the device, 2026-12-15). Re-enabling it would not help: its DLNA
+  client always plays through `/casting/transcode.mp4` (ffmpeg), and the phone has no ffmpeg. DLNA has to be
+  done by the extension, sending the direct stream URL. The `.apkm` is the asset of the `stremio-input`
+  release of this repo (download by asset id with `gh api -H "Accept: application/octet-stream"`).
 - No anti-tamper or Play Integrity checks found. `zl.v(MainApplication)` reads `signingInfo`, but it is tied to Firebase startup code, not an enforcement check.
 - Google sign-in code is present. Re-signing breaks "Sign in with Google"; email login should be fine. The official app must be uninstalled first.
 - **Player** (checked in the real APK): three engines behind one interface, chosen by enum `r85`
