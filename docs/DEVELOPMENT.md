@@ -33,6 +33,13 @@ on both Stremio versions and on the receiver, and what is tested on a device.
 
 ## How it works
 
+DLNA (`Dlna.java`, `DlnaXml.java`): an SSDP search for `MediaRenderer:1` on the Wi-Fi network (socket
+bound to it, multicast lock held while the picker is open), the device description for the AVTransport
+and RenderingControl control URLs, then SOAP: `SetAVTransportURI` with DIDL-Lite (MIME type from the
+stream's Content-Type, by a HEAD request on the phone), `Play`, and `Seek` to Stremio's position once the
+TV reports PLAYING. CastActivity polls `GetTransportInfo`, `GetPositionInfo` and the volume every second.
+The session is kept in a static field, so reopening the cast screen reconnects to the TV.
+
 1. Only when the cast button (2) cannot be added: the bytecode hook finds Stremio's external player contract by its strings (`return_result`,
    `startfrom`, `position`, `video/*`) and passes every intent it returns through `CastHook.wrap`.
    The external player intent becomes an intent for `CastActivity`; others are left alone.

@@ -1,0 +1,360 @@
+package app.streamiocast.extension;
+
+import android.content.Context;
+import android.net.Network;
+import android.net.wifi.WifiManager;
+import android.util.Log;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.net.URLConnection;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * DLNA (UPnP AV) TVs and other media renderers: finds them on the Wi-Fi with SSDP and controls one
+ * with SOAP. The TV fetches the stream itself, so it plays only what it can decode. All calls block:
+ * run them off the main thread.
+ */
+final class Dlna {
+    private static final int TIMEOUT_MS = 4000;
+
+    private Dlna() {
+    }
+
+    /** A UPnP error reply, with its code (716: resource not found, 714: illegal MIME type, ...). */
+    static final class SoapFault extends IOException {
+        final int code;
+
+        SoapFault(int code, String description) {
+            super("UPnP error " + code + (description == null || description.isEmpty() ? "" : ": " + description));
+            this.code = code;
+        }
+    }
+
+    /** Searches until stopped, repeating the search every few seconds. */
+    static final class Discovery {
+        interface Listener {
+            /** On the discovery thread; once per renderer and search. */
+            void onRenderer(DlnaXml.Renderer renderer);
+        }
+
+        private final Context context;
+        private final Listener listener;
+        private final ExecutorService describe = Executors.newFixedThreadPool(2);
+        /** Description URLs being read or read in this search, so each is read once. */
+        private final Set<String> seen = ConcurrentHashMap.newKeySet();
+        private volatile boolean running;
+        private DatagramSocket socket;
+        private WifiManager.MulticastLock lock;
+
+        Discovery(Context context, Listener listener) {
+            this.context = context.getApplicationContext();
+            this.listener = listener;
+        }
+
+        void start() {
+            if (running) return;
+            running = true;
+            acquireLock();
+            Thread thread = new Thread(this::run, "StremioCast-SSDP");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        void stop() {
+            running = false;
+            DatagramSocket s = socket;
+            if (s != null) s.close();
+            describe.shutdownNow();
+            releaseLock();
+        }
+
+        private void run() {
+            try (DatagramSocket s = new DatagramSocket()) {
+                socket = s;
+                // Over Wi-Fi even when a VPN is the default network.
+                Network network = MediaUrls.lanNetwork(context);
+                if (network != null) {
+                    try {
+                        network.bindSocket(s);
+                    } catch (IOException e) {
+                        Log.w(CastHook.TAG, "DLNA: could not bind to Wi-Fi", e);
+                    }
+                }
+                s.setSoTimeout(500);
+                byte[] request = DlnaXml.searchRequest().getBytes(StandardCharsets.US_ASCII);
+                InetAddress group = InetAddress.getByName(DlnaXml.SSDP_HOST);
+                byte[] buffer = new byte[4096];
+                long nextSearch = 0;
+                int searches = 0;
+                while (running) {
+                    long now = System.currentTimeMillis();
+                    if (now >= nextSearch) {
+                        // Twice at the start, as UDP can be lost; then every 5 s.
+                        s.send(new DatagramPacket(request, request.length, group, DlnaXml.SSDP_PORT));
+                        if (searches++ % 3 == 0) seen.clear();
+                        nextSearch = now + (searches < 2 ? 300 : 5000);
+                    }
+                    DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                    try {
+                        s.receive(packet);
+                    } catch (SocketTimeoutException e) {
+                        continue;
+                    }
+                    String location = DlnaXml.locationOf(
+                            new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8));
+                    if (location != null && seen.add(location)) describe(location, network);
+                }
+            } catch (IOException e) {
+                if (running) Log.w(CastHook.TAG, "DLNA search stopped", e);
+            } finally {
+                socket = null;
+            }
+        }
+
+        private void describe(String location, Network network) {
+            try {
+                describe.execute(() -> {
+                    try {
+                        DlnaXml.Renderer renderer = DlnaXml.parseDescription(get(location, network), location);
+                        if (renderer != null && running) listener.onRenderer(renderer);
+                    } catch (Exception e) {
+                        Log.w(CastHook.TAG, "DLNA: could not read " + location, e);
+                        seen.remove(location);
+                    }
+                });
+            } catch (RuntimeException ignored) {
+                // Stopped meanwhile.
+            }
+        }
+
+        private void acquireLock() {
+            // Some phones drop multicast, and the replies of some TVs, without it.
+            try {
+                WifiManager wifi = context.getSystemService(WifiManager.class);
+                if (wifi == null) return;
+                lock = wifi.createMulticastLock("StremioCast-DLNA");
+                lock.setReferenceCounted(false);
+                lock.acquire();
+            } catch (RuntimeException e) {
+                Log.w(CastHook.TAG, "DLNA: no multicast lock", e);
+                lock = null;
+            }
+        }
+
+        private void releaseLock() {
+            try {
+                if (lock != null) lock.release();
+            } catch (RuntimeException ignored) {
+                // Already released.
+            }
+            lock = null;
+        }
+    }
+
+    /** Controls one renderer. */
+    static final class Client {
+        final DlnaXml.Renderer renderer;
+        private final Context context;
+
+        Client(Context context, DlnaXml.Renderer renderer) {
+            this.renderer = renderer;
+            this.context = context.getApplicationContext();
+        }
+
+        void load(String url, String title, String mimeType) throws IOException {
+            Map<String, String> args = new LinkedHashMap<>();
+            args.put("InstanceID", "0");
+            args.put("CurrentURI", url);
+            args.put("CurrentURIMetaData", DlnaXml.didl(title, url, mimeType));
+            av("SetAVTransportURI", args);
+        }
+
+        void play() throws IOException {
+            Map<String, String> args = instance();
+            args.put("Speed", "1");
+            av("Play", args);
+        }
+
+        void pause() throws IOException {
+            av("Pause", instance());
+        }
+
+        void stop() throws IOException {
+            av("Stop", instance());
+        }
+
+        void seek(long positionMs) throws IOException {
+            Map<String, String> args = instance();
+            args.put("Unit", "REL_TIME");
+            args.put("Target", DlnaXml.formatTime(positionMs));
+            av("Seek", args);
+        }
+
+        /** PLAYING, PAUSED_PLAYBACK, STOPPED, TRANSITIONING, NO_MEDIA_PRESENT, ... */
+        String transportState() throws IOException {
+            return DlnaXml.value(av("GetTransportInfo", instance()), "CurrentTransportState");
+        }
+
+        /** @return {position, duration} in ms; -1 where the TV does not say. */
+        long[] position() throws IOException {
+            String reply = av("GetPositionInfo", instance());
+            return new long[]{
+                    DlnaXml.parseTime(DlnaXml.value(reply, "RelTime")),
+                    DlnaXml.parseTime(DlnaXml.value(reply, "TrackDuration")),
+            };
+        }
+
+        boolean hasVolume() {
+            return renderer.renderingControlUrl != null;
+        }
+
+        /** @return 0 to 100. */
+        int volume() throws IOException {
+            String v = DlnaXml.value(rc("GetVolume", channel()), "CurrentVolume");
+            try {
+                return v == null ? -1 : Integer.parseInt(v.trim());
+            } catch (NumberFormatException e) {
+                return -1;
+            }
+        }
+
+        void setVolume(int level) throws IOException {
+            Map<String, String> args = channel();
+            args.put("DesiredVolume", Integer.toString(Math.max(0, Math.min(100, level))));
+            rc("SetVolume", args);
+        }
+
+        boolean mute() throws IOException {
+            String v = DlnaXml.value(rc("GetMute", channel()), "CurrentMute");
+            return "1".equals(v) || "true".equalsIgnoreCase(v);
+        }
+
+        void setMute(boolean mute) throws IOException {
+            Map<String, String> args = channel();
+            args.put("DesiredMute", mute ? "1" : "0");
+            rc("SetMute", args);
+        }
+
+        private static Map<String, String> instance() {
+            Map<String, String> args = new LinkedHashMap<>();
+            args.put("InstanceID", "0");
+            return args;
+        }
+
+        private static Map<String, String> channel() {
+            Map<String, String> args = instance();
+            args.put("Channel", "Master");
+            return args;
+        }
+
+        private String av(String action, Map<String, String> args) throws IOException {
+            return soap(renderer.avTransportUrl, renderer.avTransportType, action, args);
+        }
+
+        private String rc(String action, Map<String, String> args) throws IOException {
+            if (!hasVolume()) throw new IOException("No RenderingControl");
+            return soap(renderer.renderingControlUrl, renderer.renderingControlType, action, args);
+        }
+
+        private String soap(String url, String serviceType, String action, Map<String, String> args)
+                throws IOException {
+            byte[] body = DlnaXml.soapBody(serviceType, action, args).getBytes(StandardCharsets.UTF_8);
+            // Looked up each time: after Wi-Fi reconnects, the old Network no longer works.
+            HttpURLConnection c = open(url, MediaUrls.lanNetwork(context));
+            try {
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
+                c.setRequestProperty("SOAPACTION", "\"" + serviceType + "#" + action + "\"");
+                c.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(body);
+                }
+                int code = c.getResponseCode();
+                String reply = read(code >= 400 ? c.getErrorStream() : c.getInputStream());
+                if (code >= 400) {
+                    String error = DlnaXml.value(reply, "errorCode");
+                    int errorCode;
+                    try {
+                        errorCode = error == null ? code : Integer.parseInt(error.trim());
+                    } catch (NumberFormatException e) {
+                        errorCode = code;
+                    }
+                    throw new SoapFault(errorCode, DlnaXml.value(reply, "errorDescription"));
+                }
+                return reply;
+            } finally {
+                c.disconnect();
+            }
+        }
+    }
+
+    /** The stream's Content-Type from its server (a HEAD request), or null. */
+    static String contentType(String url) {
+        try {
+            // Asked from the phone, where 127.0.0.1 is Stremio's server.
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            try {
+                c.setRequestMethod("HEAD");
+                c.setConnectTimeout(TIMEOUT_MS);
+                c.setReadTimeout(TIMEOUT_MS);
+                c.setInstanceFollowRedirects(true);
+                return c.getResponseCode() < 400 ? c.getContentType() : null;
+            } finally {
+                c.disconnect();
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.w(CastHook.TAG, "DLNA: no content type for the stream", e);
+            return null;
+        }
+    }
+
+    static String get(String url, Network network) throws IOException {
+        HttpURLConnection c = open(url, network);
+        try {
+            int code = c.getResponseCode();
+            if (code >= 400) throw new IOException("HTTP " + code + " for " + url);
+            return read(c.getInputStream());
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static HttpURLConnection open(String url, Network network) throws IOException {
+        URL u = new URL(url);
+        URLConnection c = network != null ? network.openConnection(u) : u.openConnection();
+        c.setConnectTimeout(TIMEOUT_MS);
+        c.setReadTimeout(TIMEOUT_MS);
+        c.setUseCaches(false);
+        return (HttpURLConnection) c;
+    }
+
+    private static String read(InputStream in) throws IOException {
+        if (in == null) return "";
+        try (InputStream input = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int n;
+            while ((n = input.read(buffer)) > 0) {
+                if (out.size() > 1 << 20) throw new IOException("Reply too large");
+                out.write(buffer, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+}

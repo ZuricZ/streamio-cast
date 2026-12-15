@@ -181,6 +181,10 @@ Findings while building it:
 - The external-player hook (`e7`) is applied only when the cast button cannot be added (no `n65` or no
   control bar): with the button, "Play in external player" opens the real external player (user request,
   2026-12-15). On the stand-in there is no button, so the hook is applied there.
+- DLNA (branch `feature/dlna`, 2026-12-15): `Dlna`/`DlnaXml` in the extension, the TVs listed in the
+  same picker (ids `dlna:<UDN>`), the same CastRemoteView. Direct stream URL (Wi-Fi IP rewrite), no
+  subtitles, no transcoding. Builds, unit tests and the real APK's DEX verification pass; not yet tried on a
+  TV (the user has a Hisense).
 - The receiver falls back to `CC1AD845` by itself: once per cast after a session start, load or playback
   failure (reset when the next cast starts), and for good (SharedPreferences `app.streamiocast.cast`) only when
   the device reports APPLICATION_NOT_FOUND. CastActivity then shows "Use Stremio's receiver again".

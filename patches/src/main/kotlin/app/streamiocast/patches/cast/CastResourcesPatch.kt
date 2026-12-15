@@ -51,9 +51,15 @@ internal val castResourcesPatch = patch {
 
             // From the manifest of play-services-cast-framework, which Morphe does not merge.
             val permissions = manifest.elements("uses-permission").mapNotNull { it.attribute("$NS_ANDROID:name") }.toSet()
-            if ("android.permission.ACCESS_NETWORK_STATE" !in permissions) {
+            // ACCESS_NETWORK_STATE: the Cast framework. CHANGE_WIFI_MULTICAST_STATE: the multicast
+            // lock of the DLNA search, without which some phones drop the TVs' replies.
+            for (permission in listOf(
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+            )) {
+                if (permission in permissions) continue
                 manifest.root.insertChild(application.index, "uses-permission") {
-                    setAttribute("$NS_ANDROID:name", "android.permission.ACCESS_NETWORK_STATE")
+                    setAttribute("$NS_ANDROID:name", permission)
                 }
             }
             val queries = manifest.elements("queries").firstOrNull()

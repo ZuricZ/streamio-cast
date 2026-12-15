@@ -28,7 +28,7 @@ import java.util.List;
  * at the bottom.
  */
 final class CastDevicesView extends LinearLayout {
-    private static final String SAME_WIFI = "\nYour phone and the Chromecast need to be on the same Wi-Fi.";
+    private static final String SAME_WIFI = "\nYour phone and the TV or Chromecast need to be on the same Wi-Fi.";
 
     /** One device row. */
     static final class Device {
@@ -118,7 +118,7 @@ final class CastDevicesView extends LinearLayout {
             casting |= device.connected || device.connecting;
         }
         empty.setVisibility(devices.isEmpty() ? VISIBLE : GONE);
-        empty.setText((scanning ? "Searching for devices…" : "No Cast devices found.") + SAME_WIFI);
+        empty.setText((scanning ? "Searching for devices…" : "No TVs or Cast devices found.") + SAME_WIFI);
         searching.setVisibility(scanning ? VISIBLE : INVISIBLE);
         stopButton.setVisibility(casting ? VISIBLE : GONE);
     }

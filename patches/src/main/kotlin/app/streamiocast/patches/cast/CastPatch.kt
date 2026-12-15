@@ -42,7 +42,7 @@ private val appClassesPatch = patch {
 val castPatch = patch(
     name = "Cast to Chromecast",
     description = "Adds a cast button to Stremio's player that plays the video, with its subtitles, on a " +
-        "Chromecast, and a remote control screen. If the button cannot be added (another Stremio version), " +
+        "Chromecast or a DLNA TV, and a remote control screen. If the button cannot be added (another Stremio version), " +
         "casting opens in place of the external player instead, with \"Play in external player\" on.",
     default = true,
 ) {
