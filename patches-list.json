@@ -1,10 +1,10 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file. If you are not using semantic release, then on every release regenerate this file by running \"./gradlew generatePatchesList\" and commit patches-list.json with patches-bundle.json",
-  "version": "1.2.0-dev.2",
+  "version": "1.2.0-dev.3",
   "patches": [
     {
       "name": "Cast to Chromecast",
-      "description": "Adds a cast button to Stremio's player that plays the video, with its subtitles, on a Chromecast, and a remote control screen. With \"Play in external player\" on, casting opens in place of the external player.",
+      "description": "Adds a cast button to Stremio's player that plays the video, with its subtitles, on a Chromecast, and a remote control screen. If the button cannot be added (another Stremio version), casting opens in place of the external player instead, with \"Play in external player\" on.",
       "default": true,
       "category": null,
       "compatiblePackages": [
