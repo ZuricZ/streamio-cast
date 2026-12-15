@@ -1,6 +1,6 @@
 # Patches
 
-> Generated from `patches-list.json` — **v1.2.0-dev.3** (`dev`) · **1 patch** across **1 app** · back to [README](README.md)
+> Generated from `patches-list.json` — **v1.2.0-dev.4** (`dev`) · **1 patch** across **1 app** · back to [README](README.md)
 
 ---
 
@@ -12,6 +12,6 @@
 
 | Patch | Details |
 |---|---|
-| **Cast to Chromecast** | Adds a cast button to Stremio's player that plays the video, with its subtitles, on a Chromecast, and a remote control screen. If the button cannot be added (another Stremio version), casting opens in place of the external player instead, with "Play in external player" on.<br><sub>Options: Receiver app ID</sub> |
+| **Cast to Chromecast** | Adds a cast button to Stremio's player that plays the video, with its subtitles, on a Chromecast or a DLNA TV, and a remote control screen. If the button cannot be added (another Stremio version), casting opens in place of the external player instead, with "Play in external player" on.<br><sub>Options: Receiver app ID</sub> |
 
 ---

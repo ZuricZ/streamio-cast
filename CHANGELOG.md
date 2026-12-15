@@ -1,3 +1,13 @@
+## [1.2.0-dev.4](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.3...v1.2.0-dev.4) (2026-12-15)
+
+### ✨ New Features
+
+* cast to DLNA TVs ([48ba296](https://github.com/ZuricZ/streamio-cast/commit/48ba296d133880925f72bb806323340a96331cc9))
+
+### 🐛 Bug Fixes
+
+* **dlna:** review fixes ([182aebb](https://github.com/ZuricZ/streamio-cast/commit/182aebb8b216eeed35b28a41bc34e25510d2cda9))
+
 ## [1.2.0-dev.3](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.2...v1.2.0-dev.3) (2026-12-15)
 
 ### 🐛 Bug Fixes
