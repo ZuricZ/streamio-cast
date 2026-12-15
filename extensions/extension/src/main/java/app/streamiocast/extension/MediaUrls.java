@@ -71,9 +71,6 @@ public final class MediaUrls {
     }
 
     /**
-     * @return Whether the url points at the phone itself (127.0.0.1, localhost, 0.0.0.0 or [::1]).
-     */
-    /**
      * The address of Stremio's HLS converter for {@code sourceUrl}, as a Chromecast reaches it: the
      * video copied (any codec listed, so never converted on the phone's CPU), the audio converted to
      * stereo AAC unless it is AAC, MP3 or Opus already. The server reads {@code sourceUrl} itself, so
@@ -100,6 +97,16 @@ public final class MediaUrls {
         return type.equals("application/x-mpegurl") || type.equals("application/dash+xml");
     }
 
+    /** The converter's first video segment (init) for an {@link #hlsUrl} address. */
+    public static String hlsVideoInitUrl(String hlsUrl) {
+        return hlsUrl.replaceFirst("/master\\.m3u8\\?", "/video0/init.mp4?");
+    }
+
+    /** Stremio's server's ffprobe of a stream, asked on the phone itself. */
+    public static String probeUrl(String sourceUrl) {
+        return "http://127.0.0.1:11470/hlsv2/probe?mediaURL=" + encode(sourceUrl);
+    }
+
     private static String encode(String s) {
         try {
             return URLEncoder.encode(s, "UTF-8");
@@ -108,6 +115,9 @@ public final class MediaUrls {
         }
     }
 
+    /**
+     * @return Whether the url points at the phone itself (127.0.0.1, localhost, 0.0.0.0 or [::1]).
+     */
     public static boolean isLoopback(String url) {
         int[] host = url == null ? null : hostRange(url);
         return host != null && isLoopbackHost(url.substring(host[0], host[1]));

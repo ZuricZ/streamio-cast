@@ -103,4 +103,12 @@ public class MediaUrlsTest {
         org.junit.Assert.assertFalse(MediaUrls.isPlaylist("https://h/a.mkv"));
         org.junit.Assert.assertFalse(MediaUrls.isPlaylist("http://127.0.0.1:11470/abc/0"));
     }
+
+    @Test
+    public void converterSideUrls() {
+        String hls = MediaUrls.hlsUrl("http://127.0.0.1:11470/abc/0", "192.168.0.5", "id1");
+        assertEquals(hls.replace("/id1/master.m3u8?", "/id1/video0/init.mp4?"), MediaUrls.hlsVideoInitUrl(hls));
+        assertEquals("http://127.0.0.1:11470/hlsv2/probe?mediaURL=http%3A%2F%2F127.0.0.1%3A11470%2Fabc%2F0",
+                MediaUrls.probeUrl("http://127.0.0.1:11470/abc/0"));
+    }
 }

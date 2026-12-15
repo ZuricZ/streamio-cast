@@ -23,8 +23,9 @@ Android phones** (`com.stremio.one` 2.7.0). Stremio 1.x could cast; the 2.x rewr
   fallback when a TV cannot run it.
 - **Audio for Chromecasts**: Chromecasts cannot play Dolby (AC3, E-AC3/DD+), DTS or TrueHD sound, which
   most movie releases have. Like desktop Stremio, the patch has Stremio's server convert the sound to
-  stereo AAC on the phone (with a bundled ffmpeg) while the video is passed through unchanged. If the
-  conversion does not work, the stream is sent as is.
+  stereo AAC on the phone (with a bundled ffmpeg) while the video is passed through unchanged. This is
+  done only when the audio needs it, and the converted stream plays on Google's receiver (Stremio's
+  cannot play it from the right position). If the conversion does not work, the stream is sent as is.
 - **DLNA TVs** (Hisense, Samsung, LG, Sony and other smart TVs, Kodi): listed next to the Chromecasts in
   "Cast to", with the same remote control. The TV plays the stream itself, so only formats it supports;
   no subtitles yet.
@@ -54,13 +55,14 @@ open the cast screen instead, with **Play on this phone** to go on to the extern
 
 - **Sign in with Google** does not work in a re-signed app; sign in with email and password.
 - Embedded subtitles (inside the video file) cannot be cast, only addon subtitles.
-- With Google's fallback receiver, subtitle timing is fixed when the video starts; set it in Stremio's
+- With Google's receiver (the fallback, and for streams whose audio is converted), subtitle timing is fixed when the video starts; set it in Stremio's
   player before casting.
 - DLNA TVs get no subtitles, and play only files they can decode themselves (no transcoding). Many TVs
   cannot open HTTPS (debrid) links; torrents, served over plain HTTP from the phone, work best.
 - Video is not converted: a Chromecast that cannot decode the video (for example an older model and
   x265/HEVC 10-bit) still cannot play it.
-- The bundled ffmpeg makes the patched app about 9 MB bigger (arm64 phones only).
+- The bundled ffmpeg makes the download about 9 MB and the installed app about 18 MB bigger. It is
+  added only to arm64-v8a builds of Stremio.
 - Only Stremio 2.7.0 is supported. A newer Stremio may need an updated patch.
 
 ## Patches
