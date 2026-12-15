@@ -1,6 +1,7 @@
 package app.streamiocast.patches.cast
 
 import app.morphe.patcher.resource.hasResourceId
+import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.readXml
 import app.morphe.patcher.patch.resourceFile
@@ -78,6 +79,18 @@ internal val castResourcesPatch = patch {
                 file.parentFile.mkdirs()
                 file.writeText(line.substringAfter('=').split(',').joinToString("\n", postfix = "\n"))
             }
+        }
+
+        // ffmpeg and ffprobe (scripts/build-ffmpeg-android.sh) for Stremio's streaming server, which then
+        // converts the audio for Chromecasts (see Ffmpeg in the extension). As native libraries: the
+        // installer extracts them (Stremio has extractNativeLibs="true") to the only folder an app may
+        // run programs from.
+        for (binary in listOf("libstreamiocast_ffmpeg.so", "libstreamiocast_ffprobe.so")) {
+            val input = object {}.javaClass.getResourceAsStream("/stremio/ffmpeg/arm64-v8a/$binary")
+                ?: throw PatchException("$binary is missing from the patches")
+            val file = resourceFile("lib/arm64-v8a/$binary", false)
+            file.parentFile.mkdirs()
+            input.use { source -> file.outputStream().use { source.copyTo(it) } }
         }
 
         // Icons of the patch (Material, 24 dp, white): the cast button in Stremio's control bar (Stremio's

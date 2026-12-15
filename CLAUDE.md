@@ -188,6 +188,16 @@ Findings while building it:
 - The receiver falls back to `CC1AD845` by itself: once per cast after a session start, load or playback
   failure (reset when the next cast starts), and for good (SharedPreferences `app.streamiocast.cast`) only when
   the device reports APPLICATION_NOT_FOUND. CastActivity then shows "Use Stremio's receiver again".
+- Audio conversion (branch `feat/ffmpeg-audio`, 2026-12-15): Chromecasts cannot decode AC3/E-AC3/DTS, so
+  H.264 streams played silent. `server.js` mounts its HLS converter `/hlsv2/` on Android too and finds
+  ffmpeg through `FFMPEG_BIN`/`FFPROBE_BIN`. The patch adds an LGPL ffmpeg/ffprobe build
+  (`scripts/build-ffmpeg-android.sh`) as `lib/arm64-v8a/libstreamiocast_*.so` (Android 10+ runs programs
+  only from `nativeLibraryDir`; Stremio already has `extractNativeLibs=true`), `Ffmpeg.exportForServer`
+  sets the two variables in `Application.onCreate` (it runs in the server process too), and CastActivity
+  sends Chromecasts `/hlsv2/<id>/master.m3u8?mediaURL=…&audioCodecs=aac…&maxAudioChannels=2` (video copied,
+  audio to stereo AAC), after checking that the playlist answers, and falls back to the raw URL on any
+  failure. Checked on a PC with Stremio's real `server.js` and the Linux build (E-AC3 5.1 became AAC
+  stereo); not yet on a phone. DLNA still gets the raw URL.
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
 
 ## References
