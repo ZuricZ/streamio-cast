@@ -52,34 +52,54 @@ final class DlnaXml {
         }
     }
 
-    /** An M-SEARCH request for media renderers. */
-    static String searchRequest() {
+    /**
+     * What to search for. Some TVs answer only one of these: the renderer device, its AVTransport
+     * service, or a search for everything.
+     */
+    static final String[] SEARCH_TARGETS = {
+            MEDIA_RENDERER,
+            "urn:schemas-upnp-org:service:AVTransport:1",
+            "ssdp:all",
+    };
+
+    /** An M-SEARCH request for {@code searchTarget}. */
+    static String searchRequest(String searchTarget) {
         return "M-SEARCH * HTTP/1.1\r\n"
                 + "HOST: " + SSDP_HOST + ":" + SSDP_PORT + "\r\n"
                 + "MAN: \"ssdp:discover\"\r\n"
                 + "MX: 2\r\n"
-                + "ST: " + MEDIA_RENDERER + "\r\n"
+                + "ST: " + searchTarget + "\r\n"
                 + "USER-AGENT: Android UPnP/1.1 StremioCast/1\r\n"
                 + "\r\n";
     }
 
     /**
-     * @return The LOCATION header of an SSDP reply or announcement for a media renderer, or null if
-     * it is not one (or not a reply at all).
+     * @return The LOCATION header (the device description) of an SSDP search reply or "alive"
+     * announcement, or null for anything else. Any device: whether it renders video is in its
+     * description, as not every TV says so here.
      */
     static String locationOf(String message) {
         if (message == null) return null;
+        String[] lines = message.split("\r?\n");
+        String first = lines[0].trim().toUpperCase(Locale.ROOT);
+        boolean reply = first.startsWith("HTTP/1.1 200") || first.startsWith("HTTP/1.0 200");
+        boolean notify = first.startsWith("NOTIFY ");
+        if (!reply && !notify) return null;
         String location = null;
-        boolean renderer = false;
-        for (String line : message.split("\r?\n")) {
+        for (String line : lines) {
             int colon = line.indexOf(':');
             if (colon <= 0) continue;
             String name = line.substring(0, colon).trim().toUpperCase(Locale.ROOT);
             String value = line.substring(colon + 1).trim();
             if (name.equals("LOCATION")) location = value;
-            if ((name.equals("ST") || name.equals("NT")) && value.contains(":MediaRenderer:")) renderer = true;
+            if (name.equals("NTS") && value.toLowerCase(Locale.ROOT).contains("byebye")) return null;
         }
-        return renderer && location != null && location.startsWith("http") ? location : null;
+        return location != null && location.startsWith("http") ? location : null;
+    }
+
+    /** The first friendlyName in a description, or null. */
+    static String friendlyName(String xml) {
+        return value(xml, "friendlyName");
     }
 
     /**

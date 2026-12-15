@@ -63,6 +63,8 @@ final class CastDevicesView extends LinearLayout {
     private final LinearLayout rows;
     private final TextView empty;
     private final TextView stopButton;
+    /** Shown under "No ... found" once the search is over; null for none. */
+    private String hint;
 
     CastDevicesView(Context context, Listener listener) {
         super(context);
@@ -109,6 +111,11 @@ final class CastDevicesView extends LinearLayout {
         setDevices(Collections.emptyList(), true);
     }
 
+    /** What the search saw, for when it found nothing; call before {@link #setDevices}. */
+    void setHint(String hint) {
+        this.hint = hint;
+    }
+
     /** Shows the devices; {@code scanning} shows the bar and, with no device, the searching text. */
     void setDevices(List<Device> devices, boolean scanning) {
         rows.removeAllViews();
@@ -118,7 +125,9 @@ final class CastDevicesView extends LinearLayout {
             casting |= device.connected || device.connecting;
         }
         empty.setVisibility(devices.isEmpty() ? VISIBLE : GONE);
-        empty.setText((scanning ? "Searching for devices…" : "No TVs or Cast devices found.") + SAME_WIFI);
+        String text = (scanning ? "Searching for devices…" : "No TVs or Cast devices found.") + SAME_WIFI;
+        if (!scanning && hint != null) text += "\n\n" + hint;
+        empty.setText(text);
         searching.setVisibility(scanning ? VISIBLE : INVISIBLE);
         stopButton.setVisibility(casting ? VISIBLE : GONE);
     }
