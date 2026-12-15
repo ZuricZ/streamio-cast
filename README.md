@@ -21,6 +21,9 @@ Android phones** (`com.stremio.one` 2.7.0). Stremio 1.x could cast; the 2.x rewr
   with the phone's volume buttons).
 - **Stremio's own Chromecast receiver**, the one 1.x used, with Google's standard receiver as an automatic
   fallback when a TV cannot run it.
+- **DLNA TVs** (Hisense, Samsung, LG, Sony and other smart TVs, Kodi): listed next to the Chromecasts in
+  "Cast to", with the same remote control. The TV plays the stream itself, so only formats it supports;
+  no subtitles yet.
 - When you close the cast screen, Stremio's player picks up where the TV stopped.
 
 | Cast to | Cast screen | Subtitles |
@@ -37,7 +40,7 @@ Android phones** (`com.stremio.one` 2.7.0). Stremio 1.x could cast; the 2.x rewr
 4. Patch it with **Cast to Chromecast** and install.
 
 To cast, start a video and tap the cast icon in the player's bottom bar. Your phone and the Chromecast
-need to be on the same Wi-Fi.
+or TV need to be on the same Wi-Fi. A TV may need its DLNA or "content sharing" setting turned on.
 
 Stremio's **Play in external player** setting is left alone: it opens your external player as usual.
 (Only if the patch cannot add the cast button, as on another Stremio version, does the external player
@@ -49,6 +52,8 @@ open the cast screen instead, with **Play on this phone** to go on to the extern
 - Embedded subtitles (inside the video file) cannot be cast, only addon subtitles.
 - With Google's fallback receiver, subtitle timing is fixed when the video starts; set it in Stremio's
   player before casting.
+- DLNA TVs get no subtitles, and play only files they can decode themselves (no transcoding). Many TVs
+  cannot open HTTPS (debrid) links; torrents, served over plain HTTP from the phone, work best.
 - Only Stremio 2.7.0 is supported. A newer Stremio may need an updated patch.
 
 ## Patches

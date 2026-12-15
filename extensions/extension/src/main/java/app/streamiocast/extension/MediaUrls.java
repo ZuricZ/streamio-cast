@@ -133,29 +133,40 @@ public final class MediaUrls {
      * @return The IPv4 address of the phone on Wi-Fi or Ethernet, or null.
      */
     public static String lanIpv4(Context context) {
+        Network network = lanNetwork(context);
+        return network == null ? null : ipv4Of(context.getSystemService(ConnectivityManager.class), network);
+    }
+
+    /**
+     * The Wi-Fi or Ethernet network with an IPv4 address, not a VPN: the one the Chromecast or TV is
+     * on. Null without one.
+     */
+    public static Network lanNetwork(Context context) {
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
         if (cm == null) return null;
-        String ip = lanIpv4Of(cm, cm.getActiveNetwork());
-        if (ip != null) return ip;
+        if (isLan(cm, cm.getActiveNetwork())) return cm.getActiveNetwork();
         // The active network can be a VPN or mobile data while Wi-Fi is still connected.
         for (Network network : cm.getAllNetworks()) {
-            ip = lanIpv4Of(cm, network);
-            if (ip != null) return ip;
+            if (isLan(cm, network)) return network;
         }
         return null;
     }
 
-    private static String lanIpv4Of(ConnectivityManager cm, Network network) {
-        if (network == null) return null;
+    private static boolean isLan(ConnectivityManager cm, Network network) {
+        if (network == null) return false;
         NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-        if (caps == null) return null;
+        if (caps == null) return false;
         // A VPN network also reports the transport under it (Wi-Fi) from Android 12, but its
         // address is not reachable from the Chromecast.
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                 && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
-            return null;
+            return false;
         }
+        return ipv4Of(cm, network) != null;
+    }
+
+    private static String ipv4Of(ConnectivityManager cm, Network network) {
         LinkProperties props = cm.getLinkProperties(network);
         if (props == null) return null;
         for (LinkAddress address : props.getLinkAddresses()) {
