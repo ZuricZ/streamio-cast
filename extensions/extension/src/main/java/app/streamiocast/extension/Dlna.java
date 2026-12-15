@@ -1,6 +1,8 @@
 package app.streamiocast.extension;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.wifi.WifiManager;
 import android.util.Log;
@@ -13,6 +15,9 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.MulticastSocket;
+import java.net.NetworkInterface;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLConnection;
@@ -45,20 +50,31 @@ final class Dlna {
         }
     }
 
-    /** Searches until stopped, repeating the search every few seconds. */
+    /**
+     * Searches until stopped: M-SEARCH requests every few seconds (their replies come to the
+     * sending socket), and the "alive" announcements that devices send to the SSDP group, which
+     * some TVs send without answering a search.
+     */
     static final class Discovery {
         interface Listener {
-            /** On the discovery thread; once per renderer and search. */
+            /** On a discovery thread; once per renderer and search round. */
             void onRenderer(DlnaXml.Renderer renderer);
+
+            /**
+             * On a discovery thread: a device answered but cannot play video, or its description
+             * could not be read. {@code what} names it, for the "nothing found" hint.
+             */
+            void onOther(String what);
         }
 
         private final Context context;
         private final Listener listener;
         private final ExecutorService describe = Executors.newFixedThreadPool(2);
-        /** Description URLs being read or read in this search, so each is read once. */
+        /** Description URLs being read or read in this round, so each is read once. */
         private final Set<String> seen = ConcurrentHashMap.newKeySet();
         private volatile boolean running;
-        private DatagramSocket socket;
+        private volatile DatagramSocket searchSocket;
+        private volatile MulticastSocket notifySocket;
         private WifiManager.MulticastLock lock;
 
         Discovery(Context context, Listener listener) {
@@ -70,24 +86,33 @@ final class Dlna {
             if (running) return;
             running = true;
             acquireLock();
-            Thread thread = new Thread(this::run, "StremioCast-SSDP");
-            thread.setDaemon(true);
-            thread.start();
+            Network network = MediaUrls.lanNetwork(context);
+            Log.i(CastHook.TAG, "DLNA: searching on " + (network == null ? "the default network" : "Wi-Fi " + network)
+                    + ", phone at " + MediaUrls.lanIpv4(context));
+            daemon(() -> search(network), "StremioCast-SSDP");
+            daemon(() -> listen(network), "StremioCast-SSDP-notify");
         }
 
         void stop() {
             running = false;
-            DatagramSocket s = socket;
+            DatagramSocket s = searchSocket;
             if (s != null) s.close();
+            MulticastSocket m = notifySocket;
+            if (m != null) m.close();
             describe.shutdownNow();
             releaseLock();
         }
 
-        private void run() {
+        private static void daemon(Runnable runnable, String name) {
+            Thread thread = new Thread(runnable, name);
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        private void search(Network network) {
             try (DatagramSocket s = new DatagramSocket()) {
-                socket = s;
+                searchSocket = s;
                 // Over Wi-Fi even when a VPN is the default network.
-                Network network = MediaUrls.lanNetwork(context);
                 if (network != null) {
                     try {
                         network.bindSocket(s);
@@ -96,18 +121,21 @@ final class Dlna {
                     }
                 }
                 s.setSoTimeout(500);
-                byte[] request = DlnaXml.searchRequest().getBytes(StandardCharsets.US_ASCII);
                 InetAddress group = InetAddress.getByName(DlnaXml.SSDP_HOST);
                 byte[] buffer = new byte[4096];
                 long nextSearch = 0;
-                int searches = 0;
+                int rounds = 0;
                 while (running) {
                     long now = System.currentTimeMillis();
                     if (now >= nextSearch) {
+                        if (rounds % 3 == 0) seen.clear();
+                        for (String target : DlnaXml.SEARCH_TARGETS) {
+                            byte[] request = DlnaXml.searchRequest(target).getBytes(StandardCharsets.US_ASCII);
+                            s.send(new DatagramPacket(request, request.length, group, DlnaXml.SSDP_PORT));
+                        }
                         // Twice at the start, as UDP can be lost; then every 5 s.
-                        s.send(new DatagramPacket(request, request.length, group, DlnaXml.SSDP_PORT));
-                        if (searches++ % 3 == 0) seen.clear();
-                        nextSearch = now + (searches < 2 ? 300 : 5000);
+                        rounds++;
+                        nextSearch = now + (rounds < 2 ? 500 : 5000);
                     }
                     DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                     try {
@@ -115,30 +143,84 @@ final class Dlna {
                     } catch (SocketTimeoutException e) {
                         continue;
                     }
-                    String location = DlnaXml.locationOf(
-                            new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8));
-                    if (location != null && seen.add(location)) describe(location, network);
+                    onMessage(packet, network);
                 }
             } catch (IOException e) {
                 if (running) Log.w(CastHook.TAG, "DLNA search stopped", e);
             } finally {
-                socket = null;
+                searchSocket = null;
             }
+        }
+
+        /** Announcements to the SSDP group. Optional: another app may hold the port. */
+        private void listen(Network network) {
+            try (MulticastSocket m = new MulticastSocket(null)) {
+                notifySocket = m;
+                m.setReuseAddress(true);
+                m.bind(new InetSocketAddress(DlnaXml.SSDP_PORT));
+                InetAddress group = InetAddress.getByName(DlnaXml.SSDP_HOST);
+                NetworkInterface wifi = wifiInterface(network);
+                if (wifi != null) m.joinGroup(new InetSocketAddress(group, DlnaXml.SSDP_PORT), wifi);
+                else m.joinGroup(group);
+                byte[] buffer = new byte[4096];
+                while (running) {
+                    DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                    m.receive(packet);
+                    onMessage(packet, network);
+                }
+            } catch (IOException | RuntimeException e) {
+                if (running) Log.w(CastHook.TAG, "DLNA: not listening for announcements", e);
+            } finally {
+                notifySocket = null;
+            }
+        }
+
+        private NetworkInterface wifiInterface(Network network) {
+            if (network == null) return null;
+            try {
+                ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+                LinkProperties props = cm == null ? null : cm.getLinkProperties(network);
+                return props == null || props.getInterfaceName() == null
+                        ? null : NetworkInterface.getByName(props.getInterfaceName());
+            } catch (IOException | RuntimeException e) {
+                return null;
+            }
+        }
+
+        private void onMessage(DatagramPacket packet, Network network) {
+            String location = DlnaXml.locationOf(
+                    new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8));
+            if (location != null && seen.add(location)) describe(location, network);
         }
 
         private void describe(String location, Network network) {
             try {
                 describe.execute(() -> {
                     try {
-                        DlnaXml.Renderer renderer = DlnaXml.parseDescription(get(location, network), location);
-                        if (renderer != null && running) listener.onRenderer(renderer);
+                        String xml = get(location, network);
+                        DlnaXml.Renderer renderer = DlnaXml.parseDescription(xml, location);
+                        if (!running) return;
+                        if (renderer != null) {
+                            listener.onRenderer(renderer);
+                        } else {
+                            String name = DlnaXml.friendlyName(xml);
+                            listener.onOther(name != null && !name.isEmpty() ? name : new URL(location).getHost());
+                        }
                     } catch (Exception e) {
                         Log.w(CastHook.TAG, "DLNA: could not read " + location, e);
-                        seen.remove(location);
+                        if (running) listener.onOther(hostOf(location) + " (unreadable)");
                     }
                 });
             } catch (RuntimeException ignored) {
                 // Stopped meanwhile.
+            }
+        }
+
+        private static String hostOf(String url) {
+            try {
+                return new URL(url).getHost();
+            } catch (IOException e) {
+                return url;
             }
         }
 

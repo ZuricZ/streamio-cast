@@ -22,10 +22,17 @@ public class DlnaXmlTest {
     }
 
     @Test
-    public void locationOfIgnoresOtherDevices() {
+    public void locationOfAnyDeviceAndAnnouncements() {
+        // Any device: whether it renders video is read from its description.
         String reply = "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.1.1:5000/igd.xml\r\n"
-                + "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n";
-        assertNull(DlnaXml.locationOf(reply));
+                + "ST: upnp:rootdevice\r\n\r\n";
+        assertEquals("http://192.168.1.1:5000/igd.xml", DlnaXml.locationOf(reply));
+        String alive = "NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nNT: upnp:rootdevice\r\n"
+                + "NTS: ssdp:alive\r\nLOCATION: http://192.168.1.30:52235/dmr.xml\r\n\r\n";
+        assertEquals("http://192.168.1.30:52235/dmr.xml", DlnaXml.locationOf(alive));
+        assertNull(DlnaXml.locationOf(alive.replace("ssdp:alive", "ssdp:byebye")));
+        // Other phones' searches on the group.
+        assertNull(DlnaXml.locationOf(DlnaXml.searchRequest("ssdp:all")));
         assertNull(DlnaXml.locationOf("garbage"));
     }
 
@@ -132,7 +139,7 @@ public class DlnaXmlTest {
 
     @Test
     public void searchRequestIsSsdp() {
-        String request = DlnaXml.searchRequest();
+        String request = DlnaXml.searchRequest(DlnaXml.MEDIA_RENDERER);
         assertTrue(request.startsWith("M-SEARCH * HTTP/1.1\r\n"));
         assertTrue(request.contains("ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n"));
         assertTrue(request.endsWith("\r\n\r\n"));

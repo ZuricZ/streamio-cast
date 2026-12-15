@@ -160,6 +160,8 @@ public class CastActivity extends Activity {
     private Dlna.Discovery dlnaDiscovery;
     /** Renderers found while this screen is open, by id; main thread. */
     private final Map<String, DlnaXml.Renderer> dlnaRenderers = new LinkedHashMap<>();
+    /** Devices that answered the search but cannot play video; main thread. */
+    private final java.util.Set<String> dlnaOthers = new java.util.TreeSet<>();
     private int dlnaVolume = -1;
     private boolean dlnaMute;
     private int dlnaPolls;
@@ -463,7 +465,24 @@ public class CastActivity extends Activity {
             devices.add(new CastDevicesView.Device(DLNA_PREFIX + renderer.id, renderer.name,
                     connected ? "Playing (DLNA)" : "DLNA", connected, false));
         }
+        pickerView.setHint(searchHint());
         pickerView.setDevices(devices, devices.isEmpty() && !pickerTimedOut);
+    }
+
+    /** What the TV search saw, to tell why a TV is not listed. */
+    private String searchHint() {
+        String ip = MediaUrls.lanIpv4(this);
+        if (ip == null) return "The phone is not on Wi-Fi.";
+        StringBuilder hint = new StringBuilder("Phone on Wi-Fi at ").append(ip).append(". ");
+        if (dlnaOthers.isEmpty()) {
+            hint.append("No device answered the TV search. On the TV, turn on DLNA or content sharing "
+                    + "(on Hisense: Content Sharing). Some routers keep Wi-Fi devices apart (guest network, "
+                    + "client or AP isolation).");
+        } else {
+            hint.append("These answered but cannot play video: ").append(String.join(", ", dlnaOthers)).append('.');
+        }
+        if (castUnavailable) hint.append(" Chromecast needs Google Play services.");
+        return hint.toString();
     }
 
     private void onPickerItem(String routeId) {
@@ -1026,7 +1045,22 @@ public class CastActivity extends Activity {
 
     private void startDlnaDiscovery() {
         if (dlnaDiscovery != null || isGone()) return;
-        dlnaDiscovery = new Dlna.Discovery(this, renderer -> main.post(() -> onDlnaRenderer(renderer)));
+        dlnaDiscovery = new Dlna.Discovery(this, new Dlna.Discovery.Listener() {
+            @Override
+            public void onRenderer(DlnaXml.Renderer renderer) {
+                main.post(() -> onDlnaRenderer(renderer));
+            }
+
+            @Override
+            public void onOther(String what) {
+                main.post(() -> {
+                    if (dlnaOthers.add(what)) {
+                        Log.i(CastHook.TAG, "DLNA: " + what + " answered, but cannot play video");
+                        refreshPicker();
+                    }
+                });
+            }
+        });
         dlnaDiscovery.start();
     }
 
