@@ -18,6 +18,7 @@ import androidx.mediarouter.media.MediaRouter;
 import com.google.android.gms.cast.Cast;
 import com.google.android.gms.cast.CastMediaControlIntent;
 import com.google.android.gms.cast.CastStatusCodes;
+import com.google.android.gms.cast.MediaError;
 import com.google.android.gms.cast.MediaInfo;
 import com.google.android.gms.cast.MediaLoadRequestData;
 import com.google.android.gms.cast.MediaMetadata;
@@ -157,6 +158,14 @@ public class CastActivity extends Activity {
 
     private CastRemoteView remote;
 
+    /** What went wrong on each receiver in this cast, for the error dialog. */
+    private final List<String> castProblems = new ArrayList<>();
+    /** The receiver's last media error, described. */
+    private String lastMediaError;
+    /** The address the Chromecast got, and whether the phone could open it there. */
+    private String castUrlShown;
+    private String streamCheck;
+
     private Dlna.Discovery dlnaDiscovery;
     /** Renderers found while this screen is open, by id; main thread. */
     private final Map<String, DlnaXml.Renderer> dlnaRenderers = new LinkedHashMap<>();
@@ -206,9 +215,11 @@ public class CastActivity extends Activity {
             Log.w(CastHook.TAG, "Session start failed: " + CastStatusCodes.getStatusCodeString(error));
             // Remembered only when the device says it does not know the receiver app.
             boolean receiverMissing = error == CastStatusCodes.APPLICATION_NOT_FOUND;
+            castProblems.add(receiverName(ReceiverChoice.current(CastActivity.this)) + ": did not start ("
+                    + CastStatusCodes.getStatusCodeString(error) + ")");
             if (error != CastStatusCodes.CANCELED
                     && tryFallback(CastStatusCodes.getStatusCodeString(error), receiverMissing)) return;
-            showError("Could not start casting (" + CastStatusCodes.getStatusCodeString(error) + ").");
+            showCastError("Could not start casting (" + CastStatusCodes.getStatusCodeString(error) + ").");
         }
 
         @Override
@@ -272,6 +283,16 @@ public class CastActivity extends Activity {
         @Override
         public void onStatusUpdated() {
             updateControls();
+        }
+
+        @Override
+        public void onMediaError(MediaError error) {
+            StringBuilder d = new StringBuilder();
+            if (error.getType() != null) d.append(error.getType());
+            if (error.getReason() != null) d.append(d.length() > 0 ? ", " : "").append(error.getReason());
+            if (error.getDetailedErrorCode() != null) d.append(d.length() > 0 ? ", code " : "code ").append(error.getDetailedErrorCode());
+            lastMediaError = d.toString();
+            Log.w(CastHook.TAG, "Media error: " + lastMediaError);
         }
     };
 
@@ -374,6 +395,7 @@ public class CastActivity extends Activity {
         CastSession current = sessions.getCurrentCastSession();
         // A fallback after a playback error was for that cast only.
         ReceiverChoice.newCast();
+        castProblems.clear();
         if (!isActive(current)) ReceiverChoice.apply(this, context);
         updateReceiverButton();
         if (dlnaSession != null && !dlnaSession.ended) {
@@ -493,6 +515,7 @@ public class CastActivity extends Activity {
         }
         if (router == null) return;
         if (dlnaSession != null) stopDlna(true);
+        castProblems.clear();
         MediaRouter.RouteInfo route = null;
         for (MediaRouter.RouteInfo candidate : router.getRoutes()) {
             if (candidate.getId().equals(routeId)) route = candidate;
@@ -635,6 +658,8 @@ public class CastActivity extends Activity {
         }
         loadedSessionId = sessionId;
         playbackErrorShown = false;
+        lastMediaError = null;
+        checkStream(castUrl);
 
         boolean stremioReceiver = !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(session));
         // Stremio's receiver applies the delay itself (sendSubtitle); for Google's the server does.
@@ -688,9 +713,11 @@ public class CastActivity extends Activity {
             } else {
                 String reason = CastStatusCodes.getStatusCodeString(result.getStatus().getStatusCode());
                 Log.w(CastHook.TAG, "Load failed: " + reason);
+                castProblems.add(receiverName(appIdOf(session)) + ": could not load (" + reason
+                        + (lastMediaError != null ? "; " + lastMediaError : "") + ")");
                 loadedSessionId = null;
                 if (tryFallback(reason, false)) return;
-                showError("The Cast device could not load the stream (" + reason + ").");
+                showCastError("The Cast device could not load the stream (" + reason + ").");
             }
         });
     }
@@ -758,7 +785,10 @@ public class CastActivity extends Activity {
                 if (status.getIdleReason() == MediaStatus.IDLE_REASON_ERROR) {
                     if (!playbackErrorShown) {
                         playbackErrorShown = true;
-                        if (!tryFallback("playback error", false)) showError("The Cast device could not play the stream.");
+                        CastSession session = connectedSession();
+                        castProblems.add((session == null ? "Receiver" : receiverName(appIdOf(session)))
+                                + ": playback error" + (lastMediaError != null ? " (" + lastMediaError + ")" : ""));
+                        if (!tryFallback("playback error", false)) showCastError("The Cast device could not play the stream.");
                     }
                 } else if (status.getIdleReason() == MediaStatus.IDLE_REASON_FINISHED) {
                     setStatus("Finished");
@@ -976,6 +1006,39 @@ public class CastActivity extends Activity {
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    /** A Chromecast error, with what each receiver reported and whether the stream opens. */
+    private void showCastError(String message) {
+        StringBuilder details = new StringBuilder(message).append("\n\nDetails:");
+        for (String problem : castProblems) details.append("\n• ").append(problem);
+        if (castUrlShown != null) {
+            String url = castUrlShown.length() > 90 ? castUrlShown.substring(0, 90) + "…" : castUrlShown;
+            details.append("\n• Stream: ").append(url);
+            details.append("\n• From the phone at that address: ")
+                    .append(streamCheck == null ? "still checking" : streamCheck);
+        }
+        Log.w(CastHook.TAG, details.toString());
+        showError(details.toString());
+    }
+
+    /** Opens the stream from the phone at the address the Chromecast got, for the error details. */
+    private void checkStream(String url) {
+        castUrlShown = url;
+        streamCheck = null;
+        BACKGROUND.execute(() -> {
+            String result = Dlna.probe(getApplicationContext(), url);
+            Log.i(CastHook.TAG, "Stream check " + url + ": " + result);
+            main.post(() -> {
+                if (url.equals(castUrlShown)) streamCheck = result;
+            });
+        });
+    }
+
+    private static String receiverName(String appId) {
+        if (CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appId)) return "Google's receiver";
+        if (CastConfig.STREMIO_RECEIVER.equals(appId)) return "Stremio's receiver";
+        return "Receiver " + appId;
     }
 
     /** One error dialog at a time; a newer error replaces the text. */

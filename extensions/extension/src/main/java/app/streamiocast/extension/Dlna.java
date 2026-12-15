@@ -386,6 +386,29 @@ final class Dlna {
         }
     }
 
+    /**
+     * Opens the first byte of {@code url} over Wi-Fi, as a TV or Chromecast on the network would.
+     *
+     * @return "opens (HTTP 206, video/x-matroska)", "HTTP 404", or what failed.
+     */
+    static String probe(Context context, String url) {
+        try {
+            HttpURLConnection c = open(url, MediaUrls.lanNetwork(context));
+            try {
+                c.setRequestProperty("Range", "bytes=0-0");
+                c.setInstanceFollowRedirects(true);
+                int code = c.getResponseCode();
+                if (code >= 400) return "HTTP " + code;
+                return "opens (HTTP " + code + (c.getContentType() == null ? "" : ", " + c.getContentType()) + ")";
+            } finally {
+                c.disconnect();
+            }
+        } catch (IOException | RuntimeException e) {
+            return "does not open (" + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : ": " + e.getMessage()) + ")";
+        }
+    }
+
     /** The stream's Content-Type from its server (a HEAD request), or null. */
     static String contentType(String url) {
         try {
