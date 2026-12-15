@@ -33,7 +33,7 @@ on both Stremio versions and on the receiver, and what is tested on a device.
 
 ## How it works
 
-1. The bytecode hook finds Stremio's external player contract by its strings (`return_result`,
+1. Only when the cast button (2) cannot be added: the bytecode hook finds Stremio's external player contract by its strings (`return_result`,
    `startfrom`, `position`, `video/*`) and passes every intent it returns through `CastHook.wrap`.
    The external player intent becomes an intent for `CastActivity`; others are left alone.
 2. A cast button in Stremio's player control bar, after its external player button. Stremio draws

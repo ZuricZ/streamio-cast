@@ -172,6 +172,9 @@ Findings while building it:
   `K`/`T`, delay from `z`) to CastActivity, which sends it through `MediaUrls.subtitleUrl` (the phone's
   `/subtitles.vtt`) as the custom message (Stremio's receiver) or as a text `MediaTrack` (Default Media
   Receiver). The external-player path gets no subtitle: Stremio passes only the uri and position.
+- The external-player hook (`e7`) is applied only when the cast button cannot be added (no `n65` or no
+  control bar): with the button, "Play in external player" opens the real external player (user request,
+  2026-12-15). On the stand-in there is no button, so the hook is applied there.
 - The receiver falls back to `CC1AD845` by itself: once per cast after a session start, load or playback
   failure (reset when the next cast starts), and for good (SharedPreferences `app.streamiocast.cast`) only when
   the device reports APPLICATION_NOT_FOUND. CastActivity then shows "Use Stremio's receiver again".

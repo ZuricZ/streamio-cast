@@ -39,8 +39,9 @@ Android phones** (`com.stremio.one` 2.7.0). Stremio 1.x could cast; the 2.x rewr
 To cast, start a video and tap the cast icon in the player's bottom bar. Your phone and the Chromecast
 need to be on the same Wi-Fi.
 
-You can also turn on **Play in external player** in Stremio's settings: then every video opens the cast
-screen first, with **Play on this phone** to play it on the phone instead.
+Stremio's **Play in external player** setting is left alone: it opens your external player as usual.
+(Only if the patch cannot add the cast button, as on another Stremio version, does the external player
+open the cast screen instead, with **Play on this phone** to go on to the external player.)
 
 ### Known limits
 

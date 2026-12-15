@@ -42,8 +42,8 @@ private val appClassesPatch = patch {
 val castPatch = patch(
     name = "Cast to Chromecast",
     description = "Adds a cast button to Stremio's player that plays the video, with its subtitles, on a " +
-        "Chromecast, and a remote control screen. With \"Play in external player\" on, casting opens in " +
-        "place of the external player.",
+        "Chromecast, and a remote control screen. If the button cannot be added (another Stremio version), " +
+        "casting opens in place of the external player instead, with \"Play in external player\" on.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_STREMIO)
@@ -66,14 +66,23 @@ val castPatch = patch(
     ) { it != null && it.matches(Regex("[0-9A-F]{8}")) }
 
     execute {
-        // 1. Send the external player intent to CastActivity.
-        hookExternalPlayer()
         setExtensionString("CastConfig", "receiverId", receiverId!!)
 
-        // 2. The cast button in Stremio's control bar, fed by Stremio's player interface.
+        // 1. The cast button in Stremio's control bar, fed by Stremio's player interface.
         hookApplication()
-        setExtensionString("CastConfig", "stremioPlayer", StremioPlayerHooks.apply(appClasses).orEmpty())
-        setExtensionString("CastConfig", "barButton", ControlBarButtonHook.apply(appClasses).orEmpty())
+        val stremioPlayer = StremioPlayerHooks.apply(appClasses).orEmpty()
+        val barButton = ControlBarButtonHook.apply(appClasses).orEmpty()
+        setExtensionString("CastConfig", "stremioPlayer", stremioPlayer)
+        setExtensionString("CastConfig", "barButton", barButton)
+
+        // 2. Only without the cast button: send the external player intent to CastActivity, so that
+        // casting is still possible. With the button, the external player stays Stremio's own.
+        if (stremioPlayer.isEmpty() || barButton.isEmpty()) {
+            logger.info("No cast button, so casting opens in place of the external player")
+            hookExternalPlayer()
+        } else {
+            logger.info("Cast button added, so the external player is left as it is")
+        }
 
         // 3. Members that extension code needs in app classes that R8 shrank (see SharedClasses).
         val shared = SharedClasses.fix(appClasses, EXTENSION_RESOURCE)
