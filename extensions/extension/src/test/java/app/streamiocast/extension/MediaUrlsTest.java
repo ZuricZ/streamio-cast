@@ -111,4 +111,23 @@ public class MediaUrlsTest {
         assertEquals("http://127.0.0.1:11470/hlsv2/probe?mediaURL=http%3A%2F%2F127.0.0.1%3A11470%2Fabc%2F0",
                 MediaUrls.probeUrl("http://127.0.0.1:11470/abc/0"));
     }
+
+    @Test
+    public void findsTheSegmentAtAPosition() {
+        String playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI=\"video0/init.mp4?q\"\n"
+                + "#EXTINF:6.000000,\nvideo0/segment1.m4s?q\n#EXTINF:6.000000,\nvideo0/segment2.m4s?q\n"
+                + "#EXTINF:4.5,\nvideo0/segment3.m4s?q\n#EXT-X-ENDLIST";
+        assertEquals("video0/segment1.m4s?q", MediaUrls.hlsSegmentAt(playlist, 0));
+        assertEquals("video0/segment2.m4s?q", MediaUrls.hlsSegmentAt(playlist, 6));
+        assertEquals("video0/segment3.m4s?q", MediaUrls.hlsSegmentAt(playlist, 15.9));
+        assertEquals("video0/segment3.m4s?q", MediaUrls.hlsSegmentAt(playlist, 99));
+        org.junit.Assert.assertNull(MediaUrls.hlsSegmentAt("#EXTM3U\n", 1));
+    }
+
+    @Test
+    public void trackAndBaseOfAConverterAddress() {
+        String hls = MediaUrls.hlsUrl("http://127.0.0.1:11470/abc/0", "192.168.0.5", "id1");
+        assertEquals("http://192.168.0.5:11470/hlsv2/id1/", MediaUrls.hlsBase(hls));
+        assertEquals(hls.replace("/master.m3u8?", "/audio0.m3u8?"), MediaUrls.hlsTrackUrl(hls, "audio0"));
+    }
 }
