@@ -201,8 +201,7 @@ Findings while building it:
   - Now as desktop Stremio's `Casting.transcode`: `ConvertServer` (no Android classes, unit tested) on port
     11471, all interfaces, a random key (`files/streamiocast_convert.key`) in every request. `GET /convert?k&t&u`
     runs `ffmpeg -ss t -i u -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -ac 2 … -f matroska pipe:1` per request
-    (no index needed). Started by `Ffmpeg.onApplicationCreate` in `:stremio_server_process` (kept alive by
-    Stremio's foreground service), or by the cast screen when nothing answers `/ping`. Log in
+    (no index needed). It runs in `CastService` (below), so it listens only while casting. Log in
     `cache/streamiocast_convert.log` (hosts only: debrid links hold tokens).
   - CastActivity: `/hlsv2/probe` of Stremio's server for the codecs and duration (converts only when the
     first audio is not aac/mp3/opus), then reads 256 KB of `/convert` over Wi-Fi (EBML header) before
@@ -224,6 +223,24 @@ Findings while building it:
     (3 s per request, 2 MB/s): `/start` at 1016 s said 1014 s (as ffmpeg's output), Chromium played the
     stream with audio decoding, and the receiver's own `parsesubs.js`/`subsync.js` showed the cue for
     movie second 1016 at stream time 2.3 s. Not yet on a phone and Chromecast. DLNA still gets the raw URL.
+- Casting with Stremio closed (2026-12-17, branch `fix/background-and-subtitles`; user report on dev.10:
+  casting stopped when Stremio left the screen). Android freezes an app's processes without a foreground
+  service. `CastService` (main process, `foregroundServiceType="mediaPlayback"`; Stremio 2.7.0 already has
+  the permissions) runs from the first load of a Cast session ("Casting to <TV>" notification with "Stop
+  casting") and stops 20 s after the session ends (3 min if none ever connected). It holds the converter
+  and ticks the subtitle feed. Torrents also need Stremio's own server, which stops in the background
+  unless Stremio's "Run in the background" setting is on; the patch cannot change that.
+- Subtitles through the Cast connection (same branch; user report: no subtitles on dev.10). The receiver
+  fetched them from the phone over plain http from an https page; current Chrome blocks that (mixed
+  content and local network access, checked with Chromium 158), and what the Chromecast's browser allows
+  could not be checked here. Now `SubtitleFeed` fetches the WebVTT from Stremio's server on the phone,
+  parses it (`Vtt`), and sends Stremio's receiver its usual message with a `data:text/vtt;base64,…` link
+  holding the cues around the position (at most 36 KB of text, about 48 KB of message, under Cast's 64 KB;
+  about 10 minutes of a typical subtitle), and the next part 3 minutes before the end of the one it has or
+  after a seek out of it. The receiver's `loadSubs` (`fetch` + `parseSubs`) reads a `data:` link like any
+  other (checked in Chromium with the receiver's own scripts). Delay and size still go in the same message.
+  Google's receiver keeps the subtitle link in the load (converted streams through the converter's
+  `/subtitles`, which now answers CORS preflights). Not yet tried on a device.
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
 
 ## References

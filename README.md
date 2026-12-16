@@ -31,6 +31,9 @@ Android phones** (`com.stremio.one` 2.7.0). Stremio 1.x could cast; the 2.x rewr
   "Cast to", with the same remote control. The TV plays the stream itself, so only formats it supports;
   no subtitles yet.
 - When you close the cast screen, Stremio's player picks up where the TV stopped.
+- Casting goes on with Stremio closed: a "Casting to …" notification shows while it runs, with "Stop
+  casting". For torrents, also turn on **Run in the background** in Stremio's settings, or Stremio stops
+  its streaming server when you leave the app.
 
 | Cast to | Cast screen | Subtitles |
 |---|---|---|

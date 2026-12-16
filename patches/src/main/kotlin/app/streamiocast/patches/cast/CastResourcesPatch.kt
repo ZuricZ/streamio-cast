@@ -34,6 +34,13 @@ internal val castResourcesPatch = patch {
                 setAttribute("$NS_ANDROID:configChanges", "orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden")
             }
 
+            // Keeps casting (the audio converter and the subtitles) going with Stremio closed.
+            application.appendChild("service") {
+                setAttribute("$NS_ANDROID:name", extensionClassName("CastService"))
+                setAttribute("$NS_ANDROID:exported", "false")
+                setAttribute("$NS_ANDROID:foregroundServiceType", "mediaPlayback")
+            }
+
             // Read by CastContext to create the CastOptions.
             application.appendChild("meta-data") {
                 setAttribute("$NS_ANDROID:name", "com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME")
@@ -53,10 +60,14 @@ internal val castResourcesPatch = patch {
             // From the manifest of play-services-cast-framework, which Morphe does not merge.
             val permissions = manifest.elements("uses-permission").mapNotNull { it.attribute("$NS_ANDROID:name") }.toSet()
             // ACCESS_NETWORK_STATE: the Cast framework. CHANGE_WIFI_MULTICAST_STATE: the multicast
-            // lock of the DLNA search, without which some phones drop the TVs' replies.
+            // lock of the DLNA search, without which some phones drop the TVs' replies. The rest:
+            // CastService (Stremio 2.7.0 has them already, for its own server).
             for (permission in listOf(
                 "android.permission.ACCESS_NETWORK_STATE",
                 "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+                "android.permission.POST_NOTIFICATIONS",
             )) {
                 if (permission in permissions) continue
                 manifest.root.insertChild(application.index, "uses-permission") {
