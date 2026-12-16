@@ -175,6 +175,11 @@ public class CastActivity extends Activity {
     private int loadGeneration;
     /** The address the Chromecast was last given, to tell its status from an older stream's. */
     private String loadingUrl;
+    /** Watches whether the converted stream plays: position and since when it has not moved. */
+    private long stallPositionMs = -1, stallSinceMs;
+    private boolean stallChecking;
+    private static final long STALL_MS = 30_000;
+    private final Runnable stallWatch = this::checkStall;
 
     /** What went wrong on each receiver in this cast, for the error dialog. */
     private final List<String> castProblems = new ArrayList<>();
@@ -768,12 +773,20 @@ public class CastActivity extends Activity {
 
         Log.i(CastHook.TAG, "Loading " + castUrl + " at " + lastPositionMs + " ms");
         setStatus("Loading…");
+        main.removeCallbacks(stallWatch);
+        if (hls) {
+            stallPositionMs = -1;
+            stallChecking = false;
+            main.postDelayed(stallWatch, 5000);
+        }
         client.load(request).setResultCallback(result -> {
             // A later load (the raw stream after a converter failure, another receiver) replaced it.
             if (generation != loadGeneration || isGone()) return;
             if (result.getStatus().isSuccess()) {
                 if (stremioReceiver) sendSubtitle(session, subtitle);
+                // The receiver may be buffering still: show its state, not "Playing".
                 setStatus("Playing");
+                updateControls();
             } else {
                 String reason = CastStatusCodes.getStatusCodeString(result.getStatus().getStatusCode());
                 Log.w(CastHook.TAG, "Load failed: " + reason);
@@ -1097,6 +1110,74 @@ public class CastActivity extends Activity {
             return;
         }
         loadOn(connected);
+    }
+
+    /**
+     * Every 5 s while the converted stream is cast: if the TV has not moved on for {@link #STALL_MS}
+     * (still loading, or buffering), fetch what it is waiting for from the phone and say what happened.
+     */
+    private void checkStall() {
+        if (isGone() || hlsState != HLS_ON || stallChecking || dlnaSession != null) return;
+        RemoteMediaClient client = client();
+        MediaStatus status = client != null ? client.getMediaStatus() : null;
+        long now = android.os.SystemClock.uptimeMillis();
+        long position = client != null ? client.getApproximateStreamPosition() : 0;
+        boolean waiting = status == null || status.getPlayerState() == MediaStatus.PLAYER_STATE_BUFFERING
+                || status.getPlayerState() == MediaStatus.PLAYER_STATE_LOADING
+                || status.getPlayerState() == MediaStatus.PLAYER_STATE_PLAYING;
+        if (!waiting || stallPositionMs < 0 || Math.abs(position - stallPositionMs) > 1000) {
+            stallPositionMs = position;
+            stallSinceMs = now;
+        } else if (now - stallSinceMs >= STALL_MS) {
+            stallChecking = true;
+            long at = position > 0 ? position : lastPositionMs;
+            String hls = hlsCastUrl;
+            setStatus("The TV is still loading. Checking the converted stream…");
+            Context app = getApplicationContext();
+            CONVERTER_CHECK.execute(() -> {
+                String report = Ffmpeg.diagnose(app, hls, at / 1000.0);
+                Log.w(CastHook.TAG, "Converted stream stuck at " + at + " ms:\n" + report);
+                main.post(() -> showStall(report));
+            });
+            return;
+        }
+        main.postDelayed(stallWatch, 5000);
+    }
+
+    private void showStall(String report) {
+        if (isGone() || hlsState != HLS_ON) return;
+        StringBuilder message = new StringBuilder("The TV has not played the converted stream (with the audio as AAC) for "
+                + STALL_MS / 1000 + " s.\n\nWhat the phone's server gives for that position:\n").append(report);
+        if (lastMediaError != null) message.append("\n• TV: ").append(lastMediaError);
+        RemoteMediaClient client = client();
+        MediaStatus status = client != null ? client.getMediaStatus() : null;
+        if (status != null) message.append("\n• TV state: ").append(playerStateName(status.getPlayerState()));
+        Log.w(CastHook.TAG, message.toString());
+        new AlertDialog.Builder(this)
+                .setTitle("Cast")
+                .setMessage(message.toString())
+                .setPositiveButton("Play the original stream", (d, w) -> {
+                    CastSession session = connectedSession();
+                    if (session != null) retryWithoutHls(session, "the TV did not play it");
+                })
+                .setNegativeButton("Keep waiting", (d, w) -> {
+                    stallChecking = false;
+                    stallPositionMs = -1;
+                    main.postDelayed(stallWatch, 5000);
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private static String playerStateName(int state) {
+        switch (state) {
+            case MediaStatus.PLAYER_STATE_PLAYING: return "playing";
+            case MediaStatus.PLAYER_STATE_PAUSED: return "paused";
+            case MediaStatus.PLAYER_STATE_BUFFERING: return "buffering";
+            case MediaStatus.PLAYER_STATE_LOADING: return "loading";
+            case MediaStatus.PLAYER_STATE_IDLE: return "idle";
+            default: return "unknown (" + state + ")";
+        }
     }
 
     /** The converted stream failed on the Chromecast: send the stream as it is, as before. */

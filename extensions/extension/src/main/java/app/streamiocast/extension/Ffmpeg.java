@@ -102,8 +102,47 @@ final class Ffmpeg {
         return problem == null ? null : "video track: " + problem;
     }
 
-    /** A GET with a long read timeout (the server probes a torrent first). Null if it worked. */
+    /**
+     * What the Chromecast gets when it asks the converter for the stream at {@code positionSec}:
+     * for the video and the audio track, the playlist and the segment at that position, fetched
+     * from the phone over Wi-Fi as the Chromecast does, with how long each took.
+     */
+    static String diagnose(Context context, String hlsUrl, double positionSec) {
+        android.net.Network network = MediaUrls.lanNetwork(context);
+        StringBuilder report = new StringBuilder();
+        for (String track : new String[]{"video0", "audio0"}) {
+            if (report.length() > 0) report.append("\n");
+            report.append("• ").append(track.startsWith("video") ? "Video" : "Audio").append(": ");
+            String[] body = new String[1];
+            long start = android.os.SystemClock.uptimeMillis();
+            String problem = get(MediaUrls.hlsTrackUrl(hlsUrl, track), network, body);
+            if (problem != null) {
+                report.append("playlist ").append(problem);
+                continue;
+            }
+            String segment = MediaUrls.hlsSegmentAt(body[0], positionSec);
+            if (segment == null) {
+                report.append("no segment at ").append((long) positionSec).append(" s in the playlist");
+                continue;
+            }
+            String name = segment.contains("?") ? segment.substring(0, segment.indexOf('?')) : segment;
+            report.append(name.substring(name.lastIndexOf('/') + 1)).append(" ");
+            long[] size = new long[1];
+            start = android.os.SystemClock.uptimeMillis();
+            problem = get(MediaUrls.hlsBase(hlsUrl) + segment, network, null, size);
+            long ms = android.os.SystemClock.uptimeMillis() - start;
+            report.append(problem != null ? problem : String.format(java.util.Locale.ROOT, "%.1f MB", size[0] / 1e6))
+                    .append(String.format(java.util.Locale.ROOT, " in %.1f s", ms / 1000.0));
+        }
+        return report.toString();
+    }
+
     private static String get(String address, android.net.Network network, String[] body) {
+        return get(address, network, body, null);
+    }
+
+    /** A GET with a long read timeout (the server probes a torrent first). Null if it worked. */
+    private static String get(String address, android.net.Network network, String[] body, long[] size) {
         try {
             java.net.URL url = new java.net.URL(address);
             java.net.HttpURLConnection c = (java.net.HttpURLConnection)
@@ -116,8 +155,13 @@ final class Ffmpeg {
                 java.io.InputStream in = c.getInputStream();
                 java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
                 byte[] buffer = new byte[8192];
-                for (int read; (read = in.read(buffer)) >= 0 && out.size() < 1 << 20; ) out.write(buffer, 0, read);
+                long total = 0;
+                for (int read; (read = in.read(buffer)) >= 0; ) {
+                    total += read;
+                    if (body != null && out.size() < 1 << 20) out.write(buffer, 0, read);
+                }
                 if (body != null) body[0] = out.toString("UTF-8");
+                if (size != null) size[0] = total;
                 return null;
             } finally {
                 c.disconnect();

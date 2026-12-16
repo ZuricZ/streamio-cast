@@ -102,6 +102,41 @@ public final class MediaUrls {
         return hlsUrl.replaceFirst("/master\\.m3u8\\?", "/video0/init.mp4?");
     }
 
+    /** A track playlist (video0, audio0) of an {@link #hlsUrl} address. */
+    public static String hlsTrackUrl(String hlsUrl, String track) {
+        return hlsUrl.replaceFirst("/master\\.m3u8\\?", "/" + track + ".m3u8?");
+    }
+
+    /** The folder of an {@link #hlsUrl} address, which the playlists' links are relative to. */
+    public static String hlsBase(String hlsUrl) {
+        String path = hlsUrl.contains("?") ? hlsUrl.substring(0, hlsUrl.indexOf('?')) : hlsUrl;
+        return path.substring(0, path.lastIndexOf('/') + 1);
+    }
+
+    /** The link of the segment that holds {@code positionSec} in a media playlist, or null. */
+    public static String hlsSegmentAt(String playlist, double positionSec) {
+        double start = 0, duration = -1;
+        String last = null;
+        for (String line : playlist.split("\n")) {
+            line = line.trim();
+            if (line.startsWith("#EXTINF:")) {
+                String value = line.substring(8);
+                int comma = value.indexOf(',');
+                try {
+                    duration = Double.parseDouble(comma >= 0 ? value.substring(0, comma) : value);
+                } catch (NumberFormatException e) {
+                    duration = -1;
+                }
+            } else if (!line.isEmpty() && !line.startsWith("#") && duration >= 0) {
+                last = line;
+                if (positionSec < start + duration) return line;
+                start += duration;
+                duration = -1;
+            }
+        }
+        return last;
+    }
+
     /** Stremio's server's ffprobe of a stream, asked on the phone itself. */
     public static String probeUrl(String sourceUrl) {
         return "http://127.0.0.1:11470/hlsv2/probe?mediaURL=" + encode(sourceUrl);
