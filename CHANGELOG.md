@@ -1,3 +1,9 @@
+## [1.2.0-dev.7](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.6...v1.2.0-dev.7) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* say why the TV is stuck loading a converted stream ([0f98efa](https://github.com/ZuricZ/streamio-cast/commit/0f98efa71f9cab080b070175df05e0b7e094b34c))
+
 ## [1.2.0-dev.6](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.5...v1.2.0-dev.6) (2026-12-16)
 
 ### ✨ New Features
