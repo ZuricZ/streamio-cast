@@ -47,11 +47,18 @@ final class ConvertServer {
      */
     private static final int MAX_RUNNING = 3;
     private static final long MAX_LOG_BYTES = 256 * 1024;
+    /** Requests handled at the same time; more are closed at once. */
+    private static final int MAX_CLIENTS = 16;
+    /** How long the keyframe lookup may take: a torrent with no peers would keep ffmpeg waiting. */
+    private static final long KEYFRAME_TIMEOUT_MS = 60_000;
 
     private final String ffmpeg;
     private final File log;
     private final Supplier<String> key;
     private final Deque<Process> running = new ArrayDeque<>();
+    /** Keyframe lookups, stopped with the server. */
+    private final java.util.Set<Process> lookups = new java.util.HashSet<>();
+    private final java.util.concurrent.Semaphore clients = new java.util.concurrent.Semaphore(MAX_CLIENTS);
     private volatile ServerSocket socket;
 
     ConvertServer(String ffmpeg, File log, Supplier<String> key) {
@@ -70,7 +77,17 @@ final class ConvertServer {
             while (!server.isClosed()) {
                 try {
                     Socket client = server.accept();
-                    Thread handler = new Thread(() -> handle(client), "streamiocast-convert");
+                    if (!clients.tryAcquire()) {
+                        client.close();
+                        continue;
+                    }
+                    Thread handler = new Thread(() -> {
+                        try {
+                            handle(client);
+                        } finally {
+                            clients.release();
+                        }
+                    }, "streamiocast-convert");
                     handler.setDaemon(true);
                     handler.start();
                 } catch (IOException e) {
@@ -91,6 +108,8 @@ final class ConvertServer {
         synchronized (running) {
             for (Process process : running) process.destroy();
             running.clear();
+            for (Process process : lookups) process.destroy();
+            lookups.clear();
         }
     }
 
@@ -104,6 +123,7 @@ final class ConvertServer {
         args.add("error");
         args.add("-protocol_whitelist");
         args.add("http,https,tcp,tls");
+        addReconnect(args);
         if (startSec > 0) {
             args.add("-ss");
             args.add(String.format(java.util.Locale.ROOT, "%.3f", startSec));
@@ -136,6 +156,21 @@ final class ConvertServer {
         return args;
     }
 
+    /**
+     * A dropped connection to the source (a debrid server closing an idle one during a pause) is
+     * opened again where it was, instead of ending the stream.
+     */
+    private static void addReconnect(List<String> args) {
+        args.add("-reconnect");
+        args.add("1");
+        args.add("-reconnect_streamed");
+        args.add("1");
+        args.add("-reconnect_on_network_error");
+        args.add("1");
+        args.add("-reconnect_delay_max");
+        args.add("10");
+    }
+
     /** ffmpeg's arguments to read the first video packet after the same seek as {@link #arguments}. */
     static List<String> keyframeArguments(String ffmpeg, String source, double startSec) {
         List<String> args = new ArrayList<>();
@@ -144,7 +179,10 @@ final class ConvertServer {
         args.add("-nostdin");
         args.add("-protocol_whitelist");
         args.add("http,https,tcp,tls");
+        addReconnect(args);
+        // The same time base as the conversion's -ss, which counts from the file's start time.
         args.add("-copyts");
+        args.add("-start_at_zero");
         args.add("-ss");
         args.add(String.format(java.util.Locale.ROOT, "%.3f", startSec));
         args.add("-i");
@@ -182,12 +220,27 @@ final class ConvertServer {
         ProcessBuilder builder = new ProcessBuilder(keyframeArguments(ffmpeg, source, startSec));
         builder.redirectErrorStream(true);
         Process process = builder.start();
+        Thread watchdog = new Thread(() -> {
+            try {
+                if (!process.waitFor(KEYFRAME_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) process.destroy();
+            } catch (InterruptedException e) {
+                process.destroy();
+            }
+        }, "streamiocast-keyframe-timeout");
+        watchdog.setDaemon(true);
+        watchdog.start();
+        synchronized (running) {
+            lookups.add(process);
+        }
         Double time = null;
         try (java.io.BufferedReader in = new java.io.BufferedReader(
                 new java.io.InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             for (String line; time == null && (line = in.readLine()) != null; ) time = packetTime(line);
         } finally {
             process.destroy();
+            synchronized (running) {
+                lookups.remove(process);
+            }
         }
         if (time == null) logLine(String.format(java.util.Locale.ROOT, "no keyframe at %.1f s: %s", startSec, hostOf(source)));
         return time;
@@ -274,8 +327,8 @@ final class ConvertServer {
         trimLog();
         logLine(String.format(java.util.Locale.ROOT, "start at %.1f s: %s", start, hostOf(source)));
         ProcessBuilder builder = new ProcessBuilder(arguments(ffmpeg, source, start));
-        builder.redirectError(ProcessBuilder.Redirect.appendTo(log));
         Process process = builder.start();
+        logErrors(process, source);
         synchronized (running) {
             running.addLast(process);
             while (running.size() > MAX_RUNNING) running.removeFirst().destroy();
@@ -382,6 +435,31 @@ final class ConvertServer {
     private static String cueTime(long ms) {
         return String.format(java.util.Locale.ROOT, "%02d:%02d:%02d.%03d",
                 ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
+    }
+
+    /**
+     * ffmpeg's messages go to the log with links cut to their host: ffmpeg names its input, and the
+     * link of a debrid stream holds the user's token.
+     */
+    private void logErrors(Process process, String source) {
+        Thread reader = new Thread(() -> {
+            try (java.io.BufferedReader in = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
+                for (String line; (line = in.readLine()) != null; ) logLine("ffmpeg: " + redact(line, source));
+            } catch (IOException ignored) {
+            }
+        }, "streamiocast-convert-log");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    private static final java.util.regex.Pattern LINK = java.util.regex.Pattern.compile(
+            "(https?)://(?:[^/\\s'\"@]*@)?([^/\\s'\"]+)[^\\s'\"]*");
+
+    /** The line with the source and every other link replaced by its scheme and host. */
+    static String redact(String line, String source) {
+        if (source != null && !source.isEmpty()) line = line.replace(source, "<" + hostOf(source) + ">");
+        return LINK.matcher(line).replaceAll("$1://$2/…");
     }
 
     private static void respond(OutputStream out, String status, String type, String body) throws IOException {

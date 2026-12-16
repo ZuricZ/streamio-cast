@@ -217,6 +217,9 @@ Findings while building it:
     a binary search, and Stremio's `/subtitles.vtt?offset=` breaks the order with negative shifts. So
     `GET /subtitles?k&shift&u` (only from `http://127.0.0.1:11470/`) moves the cues earlier itself and drops
     those before 0; the receiver's `offset` stays the user's delay.
+  - ffmpeg reconnects to the source (`-reconnect*`), so a dropped debrid connection does not end the
+    stream; a converted stream that still ends over a minute early is loaded again (3 times at most).
+    ffmpeg's messages are logged with every link cut to its host.
   - Checked on a PC (2026-12-16) with the Linux build, a 25 min H.264 + E-AC3 5.1 MKV behind a slow server
     (3 s per request, 2 MB/s): `/start` at 1016 s said 1014 s (as ffmpeg's output), Chromium played the
     stream with audio decoding, and the receiver's own `parsesubs.js`/`subsync.js` showed the cue for

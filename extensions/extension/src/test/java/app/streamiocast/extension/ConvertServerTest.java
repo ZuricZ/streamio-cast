@@ -59,7 +59,7 @@ public class ConvertServerTest {
         assertTrue(!String.join(" ", ConvertServer.arguments("ff", "http://h/a.mkv", 0)).contains("-ss"));
         // The keyframe lookup seeks the same way, so it finds where the conversion starts.
         String probe = String.join(" ", ConvertServer.keyframeArguments("ff", "http://h/a.mkv", 12.5));
-        assertTrue(probe, probe.contains("-copyts -ss 12.500 -i http://h/a.mkv -map 0:v:0 -c copy -frames:v 1"));
+        assertTrue(probe, probe.contains("-ss 12.500 -i http://h/a.mkv -map 0:v:0 -c copy -frames:v 1"));
     }
 
     @Test
@@ -125,5 +125,23 @@ public class ConvertServerTest {
         assertEquals("403", get("/subtitles?shift=5&u=" + enc("http://127.0.0.1:11470/subtitles.vtt?from=x"), null)[0]);
         assertEquals("400", get("/subtitles?k=secret&shift=5&u=" + enc("http://evil/x.vtt"), null)[0]);
         assertEquals("400", get("/subtitles?k=secret&shift=x&u=" + enc("http://127.0.0.1:11470/subtitles.vtt"), null)[0]);
+    }
+
+    @Test
+    public void logsOnlyHosts() {
+        String source = "https://real-debrid.example/d/TOKEN123/movie.mkv";
+        assertEquals("Error opening input file <real-debrid.example>.",
+                ConvertServer.redact("Error opening input file " + source + ".", source));
+        assertEquals("[http @ 0x1] HTTP error 403 from https://cdn.example/…",
+                ConvertServer.redact("[http @ 0x1] HTTP error 403 from https://user:pw@cdn.example/x/TOKEN?a=1", source));
+    }
+
+    @Test
+    public void reconnectsToTheSource() {
+        String line = String.join(" ", ConvertServer.arguments("ff", "http://h/a.mkv", 0));
+        assertTrue(line, line.contains("-reconnect 1 -reconnect_streamed 1 -reconnect_on_network_error 1"));
+        assertTrue(line, line.indexOf("-reconnect") < line.indexOf("-i "));
+        String probe = String.join(" ", ConvertServer.keyframeArguments("ff", "http://h/a.mkv", 3));
+        assertTrue(probe, probe.contains("-copyts -start_at_zero -ss 3.000"));
     }
 }

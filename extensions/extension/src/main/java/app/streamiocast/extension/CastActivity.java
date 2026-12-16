@@ -177,6 +177,10 @@ public class CastActivity extends Activity {
     private long convertStartMs = -1, convertOffsetMs;
     /** A converted stream is loading: the old one still reports its own time until it is replaced. */
     private boolean convertLoading;
+    /** Whether the converter said where the stream starts; a load for Google's receiver waits for it. */
+    private boolean convertOffsetKnown, convertLoadWaiting;
+    /** Converted streams that ended early in a row (the source connection lost): loaded again. */
+    private int convertEarlyEnds;
     /** Why the converter is not used, for the error dialog; null while it is or before the check. */
     private String convertProblem;
     /** Counts loads, so the result of an older load is ignored. */
@@ -355,6 +359,7 @@ public class CastActivity extends Activity {
             // The converted stream starts at convertOffsetMs and has no length of its own.
             if (convertLoading) return;
             lastPositionMs = convertOffsetMs + progressMs;
+            if (progressMs > 30_000) convertEarlyEnds = 0;
             if (convertDurationMs > 0) durationMs = convertDurationMs;
         } else {
             if (totalMs <= 0) return;
@@ -720,9 +725,16 @@ public class CastActivity extends Activity {
             setStatus("Checking the audio…");
             return;
         }
+        boolean stremioReceiver = !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(session));
         boolean converted = converting();
         if (converted) {
             if (convertStartMs != lastPositionMs) startConvertAt(lastPositionMs);
+            if (!convertOffsetKnown && !stremioReceiver) {
+                // Google's receiver gets its subtitle link only with the load: wait for the real start.
+                convertLoadWaiting = true;
+                setStatus("Loading…");
+                return;
+            }
             castUrl = MediaUrls.convertUrl(url, convertLanIp, convertKey, convertStartMs);
         }
 
@@ -731,9 +743,9 @@ public class CastActivity extends Activity {
         lastMediaError = null;
         loadingUrl = castUrl;
         int generation = ++loadGeneration;
-        checkStream(castUrl);
+        // The converter checked its own stream already, and a probe would start another ffmpeg.
+        if (!converted) checkStream(castUrl);
 
-        boolean stremioReceiver = !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(session));
         String subtitle = receiverSubtitleUrl(lanIp, stremioReceiver);
         castSubtitle = subtitle;
         castSubtitleToStremio = stremioReceiver;
@@ -741,7 +753,9 @@ public class CastActivity extends Activity {
         refreshSubtitlesPanel();
 
         MediaInfo current = client.getMediaInfo();
-        if (current != null && castUrl.equals(current.getContentId())) {
+        // After a seek, the same converted link (back to where it started) has to start again.
+        boolean seeking = converted && convertLoading;
+        if (current != null && castUrl.equals(current.getContentId()) && !seeking) {
             client.play();
             if (stremioReceiver) sendSubtitle(session, subtitle);
             setStatus("Playing");
@@ -903,6 +917,18 @@ public class CastActivity extends Activity {
                         if (!tryFallback("playback error", false)) showCastError("The Cast device could not play the stream.");
                     }
                 } else if (status.getIdleReason() == MediaStatus.IDLE_REASON_FINISHED) {
+                    // A converted stream ends early when ffmpeg lost the source: go on from there.
+                    CastSession session = connectedSession();
+                    if (converting() && !olderStream && session != null && convertDurationMs > 0
+                            && lastPositionMs < convertDurationMs - 60_000 && convertEarlyEnds < 3) {
+                        convertEarlyEnds++;
+                        Log.w(CastHook.TAG, "Converted stream ended at " + lastPositionMs + " of "
+                                + convertDurationMs + " ms, loading it again");
+                        loadedSessionId = null;
+                        convertLoading = true;
+                        loadOn(session);
+                        return;
+                    }
                     setStatus("Finished");
                 }
                 break;
@@ -1190,19 +1216,27 @@ public class CastActivity extends Activity {
     private void startConvertAt(long positionMs) {
         convertStartMs = positionMs;
         convertOffsetMs = positionMs;
-        if (positionMs <= 0) return;
+        convertOffsetKnown = positionMs <= 0;
+        if (convertOffsetKnown) return;
         String url = streamUri.toString();
         String key = convertKey;
         CONVERTER_CHECK.execute(() -> {
             long start = Ffmpeg.convertStartMs(url, key, positionMs);
             main.post(() -> {
                 if (isGone() || !converting() || convertStartMs != positionMs) return;
+                convertOffsetKnown = true;
+                CastSession session = connectedSession();
+                if (convertLoadWaiting) {
+                    convertLoadWaiting = false;
+                    if (start >= 0) convertOffsetMs = start;
+                    if (session != null) loadOn(session);
+                    return;
+                }
                 if (start < 0) {
                     Log.w(CastHook.TAG, "The converter did not say where the stream starts; using " + positionMs + " ms");
                     return;
                 }
                 convertOffsetMs = start;
-                CastSession session = connectedSession();
                 // Google's receiver has its subtitle link from the load; Stremio's takes a new one.
                 if (session != null && castSubtitle != null && castSubtitleToStremio) {
                     castSubtitle = receiverSubtitleUrl(convertLanIp, true);
@@ -1238,7 +1272,10 @@ public class CastActivity extends Activity {
 
     private final Runnable convertSeek = () -> {
         CastSession session = connectedSession();
-        if (isGone() || session == null || !converting()) return;
+        if (isGone() || session == null || !converting()) {
+            convertLoading = false;
+            return;
+        }
         loadedSessionId = null;
         loadOn(session);
     };
