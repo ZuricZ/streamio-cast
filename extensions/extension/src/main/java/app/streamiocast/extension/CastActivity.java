@@ -180,6 +180,15 @@ public class CastActivity extends Activity {
     private boolean stallChecking;
     private static final long STALL_MS = 30_000;
     private final Runnable stallWatch = this::checkStall;
+    /** A Chromecast picked while the audio check runs: connected once the check says which receiver. */
+    private String pendingRouteId;
+    /** After a receiver change on a connected device: the reconnect has not happened in time. */
+    private final Runnable reconnectTimeout = () -> {
+        if (isGone() || connectedSession() != null || dlnaSession != null) return;
+        reselectRouteId = null;
+        this.castProblems.add("Google's receiver: the device did not connect again after the switch");
+        showCastError("Could not connect to the device again with Google's receiver.");
+    };
 
     /** What went wrong on each receiver in this cast, for the error dialog. */
     private final List<String> castProblems = new ArrayList<>();
@@ -230,6 +239,7 @@ public class CastActivity extends Activity {
         @Override
         public void onSessionStarted(CastSession session, String sessionId) {
             Log.i(CastHook.TAG, "Session started, receiver " + appIdOf(session));
+            main.removeCallbacks(reconnectTimeout);
             loadOn(session);
         }
 
@@ -376,6 +386,9 @@ public class CastActivity extends Activity {
             startDlnaDiscovery();
         }
 
+        // Which receiver to use depends on the audio, so the check runs while devices are found.
+        if (dlnaSession == null) startConverterCheck();
+
         // Remapping walks a few thousand fields, so it runs off the main thread, before any
         // Cast or MediaRouter class reads its resources.
         BACKGROUND.execute(() -> {
@@ -419,6 +432,7 @@ public class CastActivity extends Activity {
         // A fallback after a playback error was for that cast only.
         ReceiverChoice.newCast();
         castProblems.clear();
+        if (hlsState == HLS_ON && ReceiverChoice.canFallBack(this)) ReceiverChoice.useFallback(this, false);
         if (!isActive(current)) ReceiverChoice.apply(this, context);
         updateReceiverButton();
         if (dlnaSession != null && !dlnaSession.ended) {
@@ -547,6 +561,13 @@ public class CastActivity extends Activity {
         dismissPicker();
         lastRouteId = route.getId();
         CastSession current = castContext == null ? null : castContext.getSessionManager().getCurrentCastSession();
+        if (hlsState == HLS_CHECKING && !isActive(current)) {
+            // Connect once the check says whether Google's receiver is needed: changing the receiver
+            // of a connected device means a new connection.
+            pendingRouteId = route.getId();
+            setStatus("Checking the audio…");
+            return;
+        }
         if (route.isSelected() && current != null && current.isConnected()) {
             // Selecting the selected route again does nothing: use its session.
             loadOn(current);
@@ -607,6 +628,8 @@ public class CastActivity extends Activity {
         }
         ReceiverChoice.apply(this, castContext);
         updateReceiverButton();
+        main.removeCallbacks(reconnectTimeout);
+        main.postDelayed(reconnectTimeout, 20_000);
         if (hadSession) {
             castContext.getSessionManager().endCurrentSession(true);
         } else {
@@ -686,35 +709,11 @@ public class CastActivity extends Activity {
         }
         // Through Stremio's HLS converter when it works: Chromecasts cannot decode the DD+, AC3 or DTS
         // audio of most releases, and the converter turns it into AAC (the video is copied).
-        if (hlsState == HLS_UNKNOWN) {
-            String missing = Ffmpeg.missing(this);
-            if (missing != null) {
-                hlsState = HLS_OFF;
-                hlsProblem = missing;
-            } else if (MediaUrls.isPlaylist(url)) {
-                hlsState = HLS_OFF;
-                hlsProblem = "the stream is a playlist already";
-            } else if (lanIp == null) {
-                hlsState = HLS_OFF;
-                hlsProblem = "the phone has no Wi-Fi address";
-            } else {
-                hlsState = HLS_CHECKING;
-                String id = MediaUrls.hlsId(url) + (converterFailures > 0 ? "-" + converterFailures : "");
-                String hls = MediaUrls.hlsUrl(url, lanIp, id);
-                setStatus("Checking the audio…");
-                Context app = getApplicationContext();
-                CONVERTER_CHECK.execute(() -> {
-                    // Converted only when the Chromecast cannot play the audio: Stremio's receiver,
-                    // which plays the stream as it is, keeps its subtitle controls then.
-                    String notNeeded = Ffmpeg.checkCodecs(url);
-                    String problem = notNeeded != null ? notNeeded : Ffmpeg.checkConverter(app, hls);
-                    Log.i(CastHook.TAG, "HLS converter " + hls + ": " + (problem == null ? "ok" : problem));
-                    main.post(() -> onConverterChecked(hls, problem, notNeeded == null && problem != null));
-                });
-                return;
-            }
+        if (hlsState == HLS_UNKNOWN) startConverterCheck();
+        if (hlsState == HLS_CHECKING) {
+            setStatus("Checking the audio…");
+            return;
         }
-        if (hlsState == HLS_CHECKING) return;
         if (hlsState == HLS_ON) castUrl = hlsCastUrl;
         boolean hls = hlsState == HLS_ON;
 
@@ -1093,6 +1092,41 @@ public class CastActivity extends Activity {
     }
 
     /**
+     * Whether the Chromecast gets the stream through Stremio's HLS converter: Chromecasts cannot decode
+     * the DD+, AC3 or DTS audio of most releases, and the converter turns it into AAC (the video is
+     * copied). Runs once per cast screen, from its start.
+     */
+    private void startConverterCheck() {
+        if (hlsState != HLS_UNKNOWN) return;
+        String url = streamUri.toString();
+        String lanIp = MediaUrls.lanIpv4(this);
+        String missing = Ffmpeg.missing(this);
+        if (missing != null) {
+            hlsState = HLS_OFF;
+            hlsProblem = missing;
+        } else if (MediaUrls.isPlaylist(url)) {
+            hlsState = HLS_OFF;
+            hlsProblem = "the stream is a playlist already";
+        } else if (lanIp == null) {
+            hlsState = HLS_OFF;
+            hlsProblem = "the phone has no Wi-Fi address";
+        } else {
+            hlsState = HLS_CHECKING;
+            String id = MediaUrls.hlsId(url) + (converterFailures > 0 ? "-" + converterFailures : "");
+            String hls = MediaUrls.hlsUrl(url, lanIp, id);
+            Context app = getApplicationContext();
+            CONVERTER_CHECK.execute(() -> {
+                // Converted only when the Chromecast cannot play the audio: Stremio's receiver,
+                // which plays the stream as it is, keeps its subtitle controls then.
+                String notNeeded = Ffmpeg.checkCodecs(url);
+                String problem = notNeeded != null ? notNeeded : Ffmpeg.checkConverter(app, hls);
+                Log.i(CastHook.TAG, "HLS converter " + hls + ": " + (problem == null ? "ok" : problem));
+                main.post(() -> onConverterChecked(hls, problem, notNeeded == null && problem != null));
+            });
+        }
+    }
+
+    /**
      * The converter check is done. The converted stream goes to Google's receiver: Stremio's plays HLS
      * with hls.js from the start (it ignores the start position) and never reports its errors.
      */
@@ -1102,10 +1136,26 @@ public class CastActivity extends Activity {
         hlsProblem = problem;
         hlsState = problem == null ? HLS_ON : HLS_OFF;
         if (failed) converterFailures++;
+        boolean toDefault = hlsState == HLS_ON && !triedFallback && ReceiverChoice.canFallBack(this);
         CastSession connected = connectedSession();
-        if (connected == null) return;
-        if (hlsState == HLS_ON && !triedFallback && castContext != null && ReceiverChoice.canFallBack(this)
-                && !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(connected))) {
+        if (connected == null) {
+            if (toDefault) {
+                // Not connected yet: the next connection starts with Google's receiver.
+                Log.i(CastHook.TAG, "Converted audio: the Default Media Receiver for this cast");
+                ReceiverChoice.useFallback(this, false);
+                if (castContext != null && !isCastSessionActive()) {
+                    ReceiverChoice.apply(this, castContext);
+                    if (router != null) router.removeCallback(routerCallback);
+                    selector = null;
+                    if (pickerDialog != null && pickerDialog.isShowing()) showPicker();
+                }
+            }
+            String route = pendingRouteId;
+            pendingRouteId = null;
+            if (route != null) selectRoute(route);
+            return;
+        }
+        if (toDefault && castContext != null && !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(connected))) {
             Log.i(CastHook.TAG, "Converted audio: switching to the Default Media Receiver for this cast");
             switchToDefaultReceiver(false, "Converting the audio for the Chromecast. Switching to Google's receiver…");
             return;
