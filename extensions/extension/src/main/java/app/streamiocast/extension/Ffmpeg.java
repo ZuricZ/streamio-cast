@@ -39,6 +39,18 @@ final class Ffmpeg {
         }
     }
 
+    /** Why the binaries cannot be used, for the error details; null if they can. */
+    static String missing(Context context) {
+        ApplicationInfo info = context.getApplicationInfo();
+        if (info == null || info.nativeLibraryDir == null) return "no native library folder";
+        for (String name : new String[]{FFMPEG, FFPROBE}) {
+            File file = new File(info.nativeLibraryDir, name);
+            if (!file.isFile()) return name + " is not in the app (patched without it?)";
+            if (!file.canExecute()) return name + " cannot be run";
+        }
+        return null;
+    }
+
     /** Whether the binaries are installed, so the server has its HLS converter. */
     static boolean installed(Context context) {
         return binary(context, FFMPEG) != null && binary(context, FFPROBE) != null;

@@ -201,7 +201,9 @@ Findings while building it:
   master playlist alone says OK then). Converted streams go to Google's receiver (`CC1AD845`), for this
   cast only: Stremio's receiver plays HLS through hls.js, seeks to `media.currentTime` (never set, so it
   starts at 0) and retries hls.js errors forever without reporting them. Any failure falls back to the
-  raw URL. Checked on a PC with Stremio's real `server.js` and the Linux build (E-AC3 5.1 became AAC
+  raw URL. Morphe Manager patches the base APK of a bundle on its own (no `lib/`; the libraries stay in
+  `split_config.arm64_v8a.apk`): the binaries go into the base then, and are left out only when `lib/` has
+  other ABIs and no arm64-v8a (2026-12-16: an earlier `libnode.so` check left them out on the device). Checked on a PC with Stremio's real `server.js` and the Linux build (E-AC3 5.1 became AAC
   stereo); not yet on a phone. DLNA still gets the raw URL.
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
 

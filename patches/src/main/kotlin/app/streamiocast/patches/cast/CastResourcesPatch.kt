@@ -85,9 +85,12 @@ internal val castResourcesPatch = patch {
         // converts the audio for Chromecasts (see Ffmpeg in the extension). As native libraries: the
         // installer extracts them (Stremio has extractNativeLibs="true") to the only folder an app may
         // run programs from.
-        // Only into an arm64 build: an arm64-v8a folder in a 32-bit build would make an arm64 phone take
-        // it as the app's ABI and leave out Stremio's own (32-bit) libraries.
-        if (resourceFile("lib/arm64-v8a/libnode.so", false).isFile) {
+        // Not into a 32-bit build: an arm64-v8a folder there would make an arm64 phone take it as the app's
+        // ABI and leave out Stremio's own (32-bit) libraries. A base APK with no libraries at all (Morphe
+        // Manager patches the base of a bundle and installs it with the bundle's ABI split) gets them: they
+        // install next to the split's arm64-v8a libraries.
+        val abis = resourceFile("lib", false).list()?.toList().orEmpty()
+        if (abis.isEmpty() || "arm64-v8a" in abis) {
             for (binary in listOf("libstreamiocast_ffmpeg.so", "libstreamiocast_ffprobe.so")) {
                 val input = object {}.javaClass.getResourceAsStream("/stremio/ffmpeg/arm64-v8a/$binary")
                     ?: throw PatchException("$binary is missing from the patches")
@@ -96,7 +99,7 @@ internal val castResourcesPatch = patch {
                 input.use { source -> file.outputStream().use { source.copyTo(it) } }
             }
         } else {
-            java.util.logging.Logger.getLogger("app.streamiocast.patches.cast.CastResourcesPatch").warning("Not an arm64-v8a build of Stremio (no lib/arm64-v8a/libnode.so): no audio conversion for Chromecasts")
+            java.util.logging.Logger.getLogger("app.streamiocast.patches.cast.CastResourcesPatch").warning("Not an arm64-v8a build of Stremio (libraries for $abis only): no audio conversion for Chromecasts")
         }
 
         // Icons of the patch (Material, 24 dp, white): the cast button in Stremio's control bar (Stremio's
