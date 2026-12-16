@@ -1,3 +1,13 @@
+## [1.2.0-dev.10](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.9...v1.2.0-dev.10) (2026-12-16)
+
+### ✨ New Features
+
+* convert Chromecast audio with the patch's own converter ([feea653](https://github.com/ZuricZ/streamio-cast/commit/feea653ec77cf3d81c31cf59756793aa21c6fbc3))
+
+### 🐛 Bug Fixes
+
+* review findings in the audio converter ([bb654e1](https://github.com/ZuricZ/streamio-cast/commit/bb654e1acc330e8efc862a69f8a361c9a06c0ea7))
+
 ## [1.2.0-dev.9](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.8...v1.2.0-dev.9) (2026-12-16)
 
 ### 🐛 Bug Fixes
