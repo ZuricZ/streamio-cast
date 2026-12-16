@@ -188,23 +188,42 @@ Findings while building it:
 - The receiver falls back to `CC1AD845` by itself: once per cast after a session start, load or playback
   failure (reset when the next cast starts), and for good (SharedPreferences `app.streamiocast.cast`) only when
   the device reports APPLICATION_NOT_FOUND. CastActivity then shows "Use Stremio's receiver again".
-- Audio conversion (branch `feat/ffmpeg-audio`, 2026-12-15): Chromecasts cannot decode AC3/E-AC3/DTS, so
-  H.264 streams played silent. `server.js` mounts its HLS converter `/hlsv2/` on Android too and finds
-  ffmpeg through `FFMPEG_BIN`/`FFPROBE_BIN`. The patch adds an LGPL ffmpeg/ffprobe build
+- Audio conversion (2026-12-16, branch `feat/audio-converter`; replaces the `/hlsv2` attempt of PR #10-#13):
+  Chromecasts cannot decode AC3/E-AC3/DTS/TrueHD. The patch adds an LGPL ffmpeg/ffprobe build
   (`scripts/build-ffmpeg-android.sh`) as `lib/arm64-v8a/libstreamiocast_*.so` (Android 10+ runs programs
-  only from `nativeLibraryDir`; Stremio already has `extractNativeLibs=true`), `Ffmpeg.exportForServer`
-  sets the two variables in `Application.onCreate` (it runs in the server process too), and CastActivity
-  sends Chromecasts `/hlsv2/<id>/master.m3u8?mediaURL=…&audioCodecs=aac…&maxAudioChannels=2` (video copied,
-  audio to stereo AAC). Before that it asks `/hlsv2/probe?mediaURL=` (codecs; converts only when the first
-  audio is not aac/mp3/opus and the video is one the converter copies) and fetches the master playlist and
-  `video0/init.mp4` (fails at once when the server would need libx264, which the LGPL build lacks; the
-  master playlist alone says OK then). Converted streams go to Google's receiver (`CC1AD845`), for this
-  cast only: Stremio's receiver plays HLS through hls.js, seeks to `media.currentTime` (never set, so it
-  starts at 0) and retries hls.js errors forever without reporting them. Any failure falls back to the
-  raw URL. Morphe Manager patches the base APK of a bundle on its own (no `lib/`; the libraries stay in
-  `split_config.arm64_v8a.apk`): the binaries go into the base then, and are left out only when `lib/` has
-  other ABIs and no arm64-v8a (2026-12-16: an earlier `libnode.so` check left them out on the device). Checked on a PC with Stremio's real `server.js` and the Linux build (E-AC3 5.1 became AAC
-  stereo); not yet on a phone. DLNA still gets the raw URL.
+  only from `nativeLibraryDir`; Stremio has `extractNativeLibs=true`). Morphe Manager patches the base APK
+  of a bundle on its own (no `lib/`): the binaries go into the base then, and are left out only when `lib/`
+  has other ABIs and no arm64-v8a.
+  - Why not Stremio's `/hlsv2`: its `requiresTranscoding` re-encodes the video with libx264 whenever ffprobe
+    finds no keyframe index (common for a torrent read from the start; the error is swallowed). The LGPL
+    build has no libx264, so the device got "video track: HTTP 500". Stremio's receiver also plays HLS from
+    0 and retries hls.js errors forever.
+  - Now as desktop Stremio's `Casting.transcode`: `ConvertServer` (no Android classes, unit tested) on port
+    11471, all interfaces, a random key (`files/streamiocast_convert.key`) in every request. `GET /convert?k&t&u`
+    runs `ffmpeg -ss t -i u -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -ac 2 … -f matroska pipe:1` per request
+    (no index needed). Started by `Ffmpeg.onApplicationCreate` in `:stremio_server_process` (kept alive by
+    Stremio's foreground service), or by the cast screen when nothing answers `/ping`. Log in
+    `cache/streamiocast_convert.log` (hosts only: debrid links hold tokens).
+  - CastActivity: `/hlsv2/probe` of Stremio's server for the codecs and duration (converts only when the
+    first audio is not aac/mp3/opus), then reads 256 KB of `/convert` over Wi-Fi (EBML header) before
+    casting. The cast goes to Stremio's receiver (plain `<video>`, `video/x-matroska`), `currentTime` 0,
+    metadata `seekTime` (s) and `duration` (ms), which the receiver uses for its time bar. Seeking reloads
+    from the new position (debounced 800 ms).
+  - ffmpeg starts a copied video at the keyframe before `t` (its seek also subtracts 0.13 s when there are
+    B-frames): `GET /start` with the same `t` runs the same seek with `-copyts -frames:v 1 -debug_ts -f null`
+    and answers that keyframe's time, which is the stream's time 0. It runs next to the load; until it
+    answers, `t` stands in. Position = that + the receiver's time.
+  - Subtitles: Stremio's receiver shows the cue at `currentTime - offset` and keeps cues in time order for
+    a binary search, and Stremio's `/subtitles.vtt?offset=` breaks the order with negative shifts. So
+    `GET /subtitles?k&shift&u` (only from `http://127.0.0.1:11470/`) moves the cues earlier itself and drops
+    those before 0; the receiver's `offset` stays the user's delay.
+  - ffmpeg reconnects to the source (`-reconnect*`), so a dropped debrid connection does not end the
+    stream; a converted stream that still ends over a minute early is loaded again (3 times at most).
+    ffmpeg's messages are logged with every link cut to its host.
+  - Checked on a PC (2026-12-16) with the Linux build, a 25 min H.264 + E-AC3 5.1 MKV behind a slow server
+    (3 s per request, 2 MB/s): `/start` at 1016 s said 1014 s (as ffmpeg's output), Chromium played the
+    stream with audio decoding, and the receiver's own `parsesubs.js`/`subsync.js` showed the cue for
+    movie second 1016 at stream time 2.3 s. Not yet on a phone and Chromecast. DLNA still gets the raw URL.
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
 
 ## References

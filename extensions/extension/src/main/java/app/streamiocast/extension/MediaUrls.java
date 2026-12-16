@@ -71,70 +71,37 @@ public final class MediaUrls {
     }
 
     /**
-     * The address of Stremio's HLS converter for {@code sourceUrl}, as a Chromecast reaches it: the
-     * video copied (any codec listed, so never converted on the phone's CPU), the audio converted to
-     * stereo AAC unless it is AAC, MP3 or Opus already. The server reads {@code sourceUrl} itself, so
-     * a 127.0.0.1 link stays as it is.
-     *
-     * @param id The converter's id: the same id reuses the server's converter for that stream.
+     * The patch's audio converter ({@link ConvertServer}) for {@code sourceUrl} from {@code startMs}, as
+     * a Chromecast reaches it. The converter runs on the phone, so a 127.0.0.1 source stays as it is.
      */
-    public static String hlsUrl(String sourceUrl, String lanIp, String id) {
-        StringBuilder url = new StringBuilder("http://").append(lanIp).append(":11470/hlsv2/")
-                .append(id).append("/master.m3u8?mediaURL=").append(encode(sourceUrl));
-        for (String codec : new String[]{"h264", "hevc", "vp9", "av1"}) url.append("&videoCodecs=").append(codec);
-        for (String codec : new String[]{"aac", "mp3", "opus"}) url.append("&audioCodecs=").append(codec);
-        return url.append("&maxAudioChannels=2").toString();
+    public static String convertUrl(String sourceUrl, String lanIp, String key, long startMs) {
+        return "http://" + lanIp + ":" + ConvertServer.PORT + "/convert?k=" + encode(key)
+                + "&t=" + String.format(java.util.Locale.ROOT, "%.3f", startMs / 1000.0)
+                + "&u=" + encode(sourceUrl);
     }
 
-    /** A converter id for a stream: the same stream gets the same id. */
-    public static String hlsId(String sourceUrl) {
-        return "streamiocast-" + Integer.toHexString(sourceUrl.hashCode());
+    /**
+     * The converter's answer to where {@link #convertUrl} with the same stream and start begins
+     * (the keyframe at or before it), asked on the phone itself.
+     */
+    public static String convertStartUrl(String sourceUrl, String key, long startMs) {
+        return convertUrl(sourceUrl, "127.0.0.1", key, startMs).replaceFirst("/convert\\?", "/start?");
     }
 
-    /** Whether the link is already HLS or DASH, which the converter does not take. */
+    /**
+     * A subtitle for a converted stream, from the converter: {@code stremioSubtitleUrl} (a link to
+     * Stremio's server on the phone, from {@link #subtitleUrl} with 127.0.0.1) moved
+     * {@code shiftMs} earlier, as the converted stream's time 0 is that far into the original.
+     */
+    public static String convertSubtitleUrl(String stremioSubtitleUrl, String lanIp, String key, long shiftMs) {
+        return "http://" + lanIp + ":" + ConvertServer.PORT + "/subtitles?k=" + encode(key)
+                + "&shift=" + shiftMs + "&u=" + encode(stremioSubtitleUrl);
+    }
+
+    /** Whether the link is already HLS or DASH: the converter takes single files only. */
     public static boolean isPlaylist(String url) {
         String type = guessContentType(url);
         return type.equals("application/x-mpegurl") || type.equals("application/dash+xml");
-    }
-
-    /** The converter's first video segment (init) for an {@link #hlsUrl} address. */
-    public static String hlsVideoInitUrl(String hlsUrl) {
-        return hlsUrl.replaceFirst("/master\\.m3u8\\?", "/video0/init.mp4?");
-    }
-
-    /** A track playlist (video0, audio0) of an {@link #hlsUrl} address. */
-    public static String hlsTrackUrl(String hlsUrl, String track) {
-        return hlsUrl.replaceFirst("/master\\.m3u8\\?", "/" + track + ".m3u8?");
-    }
-
-    /** The folder of an {@link #hlsUrl} address, which the playlists' links are relative to. */
-    public static String hlsBase(String hlsUrl) {
-        String path = hlsUrl.contains("?") ? hlsUrl.substring(0, hlsUrl.indexOf('?')) : hlsUrl;
-        return path.substring(0, path.lastIndexOf('/') + 1);
-    }
-
-    /** The link of the segment that holds {@code positionSec} in a media playlist, or null. */
-    public static String hlsSegmentAt(String playlist, double positionSec) {
-        double start = 0, duration = -1;
-        String last = null;
-        for (String line : playlist.split("\n")) {
-            line = line.trim();
-            if (line.startsWith("#EXTINF:")) {
-                String value = line.substring(8);
-                int comma = value.indexOf(',');
-                try {
-                    duration = Double.parseDouble(comma >= 0 ? value.substring(0, comma) : value);
-                } catch (NumberFormatException e) {
-                    duration = -1;
-                }
-            } else if (!line.isEmpty() && !line.startsWith("#") && duration >= 0) {
-                last = line;
-                if (positionSec < start + duration) return line;
-                start += duration;
-                duration = -1;
-            }
-        }
-        return last;
     }
 
     /** Stremio's server's ffprobe of a stream, asked on the phone itself. */

@@ -41,7 +41,7 @@ public final class CastButton {
     /** From the start of the app's Application.onCreate. */
     public static void onApplicationCreate(Application application) {
         // In every process, the server's included: Node reads the environment when it starts.
-        Ffmpeg.exportForServer(application);
+        Ffmpeg.onApplicationCreate(application);
         try {
             CastHook.onCreateIntent(application);
             if (registered) return;

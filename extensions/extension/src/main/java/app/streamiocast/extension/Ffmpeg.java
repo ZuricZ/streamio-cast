@@ -1,30 +1,48 @@
 package app.streamiocast.extension;
 
+import android.app.Application;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.system.Os;
 import android.util.Log;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 
 /**
  * The ffmpeg and ffprobe that the patch adds to the app's native libraries
- * (scripts/build-ffmpeg-android.sh). Stremio's streaming server finds them through FFMPEG_BIN and
- * FFPROBE_BIN, which turns on its HLS converter (/hlsv2/): the Chromecast then gets the video as it
- * is and the audio as stereo AAC, as desktop Stremio does it.
+ * (scripts/build-ffmpeg-android.sh), and the patch's audio converter ({@link ConvertServer}).
+ *
+ * <p>Chromecasts cannot decode the DD+, AC3, DTS or TrueHD audio of most releases. As desktop
+ * Stremio does, the stream then goes to the Chromecast through ffmpeg: the video copied, the audio
+ * as stereo AAC, in one Matroska stream. The converter runs in Stremio's server process, which its
+ * foreground service keeps alive while the TV plays.
  */
 final class Ffmpeg {
     static final String FFMPEG = "libstreamiocast_ffmpeg.so";
     static final String FFPROBE = "libstreamiocast_ffprobe.so";
+    private static final String SERVER_PROCESS_SUFFIX = ":stremio_server_process";
+    private static final String KEY_FILE = "streamiocast_convert.key";
+    private static final String LOG_FILE = "streamiocast_convert.log";
+
+    /** Audio codecs a Chromecast plays itself; those streams go as they are. */
+    static final String[] CHROMECAST_AUDIO = {"aac", "mp3", "opus"};
+
+    private static ConvertServer server;
 
     private Ffmpeg() {
     }
 
     /**
-     * Sets FFMPEG_BIN and FFPROBE_BIN for Stremio's server. Called in Application.onCreate of every
-     * process, before the server process starts Node, which reads them once at start.
+     * Called in Application.onCreate of every process. Sets FFMPEG_BIN and FFPROBE_BIN, which
+     * Stremio's server reads when it starts (its /hlsv2/probe gives the codecs), and starts the
+     * converter in the server process.
      */
-    static void exportForServer(Context context) {
+    static void onApplicationCreate(Context context) {
         try {
             File ffmpeg = binary(context, FFMPEG);
             File ffprobe = binary(context, FFPROBE);
@@ -34,8 +52,34 @@ final class Ffmpeg {
             }
             Os.setenv("FFMPEG_BIN", ffmpeg.getAbsolutePath(), true);
             Os.setenv("FFPROBE_BIN", ffprobe.getAbsolutePath(), true);
+            String process = Application.getProcessName();
+            if (process != null && process.endsWith(SERVER_PROCESS_SUFFIX)) startServer(context);
         } catch (Throwable t) {
-            Log.w(CastHook.TAG, "Could not set FFMPEG_BIN", t);
+            Log.w(CastHook.TAG, "ffmpeg setup failed", t);
+        }
+    }
+
+    /**
+     * Starts the converter in this process if no process has it running. The cast screen calls it
+     * when the server process did not answer, so casting does not depend on that process.
+     */
+    static synchronized boolean startServer(Context context) {
+        if (server != null) return true;
+        File ffmpeg = binary(context, FFMPEG);
+        if (ffmpeg == null) return false;
+        Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        ConvertServer candidate = new ConvertServer(ffmpeg.getAbsolutePath(), logFile(app), () -> key(app));
+        try {
+            key(app);
+            candidate.start(ConvertServer.PORT);
+            server = candidate;
+            Log.i(CastHook.TAG, "Audio converter listening on port " + ConvertServer.PORT
+                    + " in " + Application.getProcessName());
+            return true;
+        } catch (IOException e) {
+            // Another process has the port: that one converts.
+            Log.i(CastHook.TAG, "Audio converter not started here: " + e.getMessage());
+            return false;
         }
     }
 
@@ -51,110 +95,160 @@ final class Ffmpeg {
         return null;
     }
 
-    /** Whether the binaries are installed, so the server has its HLS converter. */
-    static boolean installed(Context context) {
-        return binary(context, FFMPEG) != null && binary(context, FFPROBE) != null;
+    /**
+     * The key the converter wants in every request, so that nothing else on the network can use
+     * it. Kept in the app's files, which both processes read.
+     */
+    static synchronized String key(Context context) {
+        File file = new File(context.getFilesDir(), KEY_FILE);
+        String key = read(file);
+        if (key != null && key.length() >= 32) return key;
+        byte[] random = new byte[24];
+        new SecureRandom().nextBytes(random);
+        StringBuilder hex = new StringBuilder();
+        for (byte b : random) hex.append(String.format("%02x", b & 0xff));
+        File temp = new File(context.getFilesDir(), KEY_FILE + "." + android.os.Process.myPid() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(temp)) {
+            out.write(hex.toString().getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException e) {
+            return null;
+        }
+        // The other process may have written one meanwhile: the file that is there wins.
+        if (!file.exists() && !temp.renameTo(file)) Log.w(CastHook.TAG, "Could not save the converter key");
+        //noinspection ResultOfMethodCallIgnored
+        temp.delete();
+        return read(file);
     }
 
-    /** Audio codecs a Chromecast plays itself; the converter leaves these as they are. */
-    static final String[] CHROMECAST_AUDIO = {"aac", "mp3", "opus"};
-    /** Video codecs the converter copies (it has no H.264 encoder in this ffmpeg build). */
-    static final String[] COPIED_VIDEO = {"h264", "hevc", "vp9", "av1"};
+    static File logFile(Context context) {
+        return new File(context.getCacheDir(), LOG_FILE);
+    }
+
+    /** The end of the converter's log (ffmpeg's errors), for the error details. */
+    static String logTail(Context context, int maxChars) {
+        File file = logFile(context);
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            long start = Math.max(0, in.length() - maxChars);
+            in.seek(start);
+            byte[] bytes = new byte[(int) (in.length() - start)];
+            in.readFully(bytes);
+            String text = new String(bytes, StandardCharsets.UTF_8).trim();
+            return text.isEmpty() ? null : text;
+        } catch (IOException e) {
+            return null;
+        }
+    }
 
     /**
      * Whether the stream's audio needs converting for a Chromecast, from the streams that Stremio's
      * server reports at {@code /hlsv2/probe} (ffprobe).
      *
-     * @return Null if it does, else why not (the audio plays as it is, or the converter cannot help).
+     * @return Null if it does, else why not.
      */
     static String whyNotConvert(String probeJson) {
         try {
             org.json.JSONArray streams = new org.json.JSONObject(probeJson).getJSONArray("streams");
-            String video = null, audio = null;
+            String audio = null;
+            boolean video = false;
             for (int i = 0; i < streams.length(); i++) {
                 org.json.JSONObject stream = streams.getJSONObject(i);
-                String track = stream.optString("track"), codec = stream.optString("codec");
-                if (video == null && "video".equals(track)) video = codec;
-                if (audio == null && "audio".equals(track)) audio = codec;
+                String track = stream.optString("track");
+                if ("video".equals(track)) video = true;
+                if (audio == null && "audio".equals(track)) audio = stream.optString("codec");
             }
+            if (!video) return "the stream has no video";
             if (audio == null) return "the stream has no audio";
             if (contains(CHROMECAST_AUDIO, audio)) return "not needed, the audio is " + audio;
-            if (video != null && !contains(COPIED_VIDEO, video)) return "the video (" + video + ") would need converting too";
             return null;
         } catch (org.json.JSONException e) {
             return "could not read the stream's codecs";
         }
     }
 
-    /**
-     * Asks Stremio's server (on the phone) which codecs the stream has.
-     *
-     * @return Null if its audio should be converted, else why not.
-     */
-    static String checkCodecs(String sourceUrl) {
-        String[] body = new String[1];
-        String problem = get(MediaUrls.probeUrl(sourceUrl), null, body);
-        return problem != null ? "the server could not read the stream (" + problem + ")" : whyNotConvert(body[0]);
-    }
-
-    /**
-     * Asks Stremio's server for the HLS master playlist at {@code hlsUrl} and the start of its video
-     * track, over Wi-Fi as the Chromecast will. The video track is what fails at once when the server
-     * would have to encode the video, which this ffmpeg cannot.
-     *
-     * @return Null if both answer, else what went wrong.
-     */
-    static String checkConverter(Context context, String hlsUrl) {
-        android.net.Network network = MediaUrls.lanNetwork(context);
-        String[] body = new String[1];
-        String problem = get(hlsUrl, network, body);
-        if (problem != null) return problem;
-        if (!body[0].startsWith("#EXTM3U")) return "not a playlist";
-        problem = get(MediaUrls.hlsVideoInitUrl(hlsUrl), network, null);
-        return problem == null ? null : "video track: " + problem;
-    }
-
-    /**
-     * What the Chromecast gets when it asks the converter for the stream at {@code positionSec}:
-     * for the video and the audio track, the playlist and the segment at that position, fetched
-     * from the phone over Wi-Fi as the Chromecast does, with how long each took.
-     */
-    static String diagnose(Context context, String hlsUrl, double positionSec) {
-        android.net.Network network = MediaUrls.lanNetwork(context);
-        StringBuilder report = new StringBuilder();
-        for (String track : new String[]{"video0", "audio0"}) {
-            if (report.length() > 0) report.append("\n");
-            report.append("• ").append(track.startsWith("video") ? "Video" : "Audio").append(": ");
-            String[] body = new String[1];
-            long start = android.os.SystemClock.uptimeMillis();
-            String problem = get(MediaUrls.hlsTrackUrl(hlsUrl, track), network, body);
-            if (problem != null) {
-                report.append("playlist ").append(problem);
-                continue;
-            }
-            String segment = MediaUrls.hlsSegmentAt(body[0], positionSec);
-            if (segment == null) {
-                report.append("no segment at ").append((long) positionSec).append(" s in the playlist");
-                continue;
-            }
-            String name = segment.contains("?") ? segment.substring(0, segment.indexOf('?')) : segment;
-            report.append(name.substring(name.lastIndexOf('/') + 1)).append(" ");
-            long[] size = new long[1];
-            start = android.os.SystemClock.uptimeMillis();
-            problem = get(MediaUrls.hlsBase(hlsUrl) + segment, network, null, size);
-            long ms = android.os.SystemClock.uptimeMillis() - start;
-            report.append(problem != null ? problem : String.format(java.util.Locale.ROOT, "%.1f MB", size[0] / 1e6))
-                    .append(String.format(java.util.Locale.ROOT, " in %.1f s", ms / 1000.0));
+    /** The stream's length from the probe, in ms; 0 if unknown. */
+    static long durationMs(String probeJson) {
+        try {
+            double seconds = new org.json.JSONObject(probeJson).getJSONObject("format").optDouble("duration", 0);
+            return seconds > 0 && !Double.isInfinite(seconds) && !Double.isNaN(seconds) ? (long) (seconds * 1000) : 0;
+        } catch (org.json.JSONException e) {
+            return 0;
         }
-        return report.toString();
     }
 
-    private static String get(String address, android.net.Network network, String[] body) {
-        return get(address, network, body, null);
+    /** The result of {@link #checkCodecs}. */
+    static final class Codecs {
+        /** Null if the audio should be converted, else why not. */
+        final String whyNot;
+        final long durationMs;
+
+        Codecs(String whyNot, long durationMs) {
+            this.whyNot = whyNot;
+            this.durationMs = durationMs;
+        }
     }
 
-    /** A GET with a long read timeout (the server probes a torrent first). Null if it worked. */
-    private static String get(String address, android.net.Network network, String[] body, long[] size) {
+    /** Asks Stremio's server (on the phone) which codecs the stream has, and its length. */
+    static Codecs checkCodecs(String sourceUrl) {
+        String[] body = new String[1];
+        String problem = get(MediaUrls.probeUrl(sourceUrl), null, body, 0);
+        if (problem != null) return new Codecs("the server could not read the stream (" + problem + ")", 0);
+        return new Codecs(whyNotConvert(body[0]), durationMs(body[0]));
+    }
+
+    /**
+     * Where the converted stream for this start begins, in ms of the original: ffmpeg starts at the
+     * keyframe before the start (the video is copied, so it cannot cut elsewhere).
+     *
+     * @return The time, or -1 if the converter could not tell.
+     */
+    static long convertStartMs(String sourceUrl, String key, long startMs) {
+        if (startMs <= 0) return 0;
+        String[] body = new String[1];
+        String problem = get(MediaUrls.convertStartUrl(sourceUrl, key, startMs), null, body, 0);
+        if (problem != null) return -1;
+        try {
+            return Math.round(Double.parseDouble(body[0].trim()) * 1000);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** Whether the converter answers on this phone. */
+    static boolean ping() {
+        String[] body = new String[1];
+        return get("http://127.0.0.1:" + ConvertServer.PORT + "/ping", null, body, 0) == null && "ok".equals(body[0]);
+    }
+
+    /**
+     * Asks the converter for the stream at {@code convertUrl}, over Wi-Fi as the Chromecast will,
+     * and reads its start: a Matroska header and then video and audio data.
+     *
+     * @return Null if it streams, else what went wrong (with ffmpeg's last messages).
+     */
+    static String checkConverted(Context context, String convertUrl) {
+        String[] head = new String[1];
+        String problem = get(convertUrl, MediaUrls.lanNetwork(context), head, 256 * 1024);
+        if (problem == null) {
+            byte[] start = head[0].getBytes(StandardCharsets.ISO_8859_1);
+            if (start.length < 4 || (start[0] & 0xff) != 0x1A || (start[1] & 0xff) != 0x45
+                    || (start[2] & 0xff) != 0xDF || (start[3] & 0xff) != 0xA3) {
+                problem = "the converter sent no video";
+            } else if (start.length < 64 * 1024) {
+                problem = "the converted stream ended after " + start.length / 1024 + " KB";
+            }
+        }
+        if (problem == null) return null;
+        String log = logTail(context, 600);
+        return log == null ? problem : problem + "\nffmpeg: " + log;
+    }
+
+    /**
+     * A GET with a long read timeout (opening a torrent at a new position takes a while).
+     *
+     * @param maxBytes Read at most this much into {@code body} (as ISO-8859-1) and close; 0 to read it all as UTF-8.
+     * @return Null if it worked, else what went wrong.
+     */
+    private static String get(String address, android.net.Network network, String[] body, int maxBytes) {
         try {
             java.net.URL url = new java.net.URL(address);
             java.net.HttpURLConnection c = (java.net.HttpURLConnection)
@@ -163,23 +257,42 @@ final class Ffmpeg {
                 c.setConnectTimeout(5000);
                 c.setReadTimeout(45_000);
                 int code = c.getResponseCode();
-                if (code >= 400) return "HTTP " + code;
-                java.io.InputStream in = c.getInputStream();
-                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                byte[] buffer = new byte[8192];
-                long total = 0;
-                for (int read; (read = in.read(buffer)) >= 0; ) {
-                    total += read;
-                    if (body != null && out.size() < 1 << 20) out.write(buffer, 0, read);
+                if (code >= 400) {
+                    String error = readAll(c.getErrorStream(), 300, StandardCharsets.UTF_8);
+                    return "HTTP " + code + (error == null || error.isEmpty() ? "" : ": " + error.trim());
                 }
-                if (body != null) body[0] = out.toString("UTF-8");
-                if (size != null) size[0] = total;
+                String text = readAll(c.getInputStream(), maxBytes > 0 ? maxBytes : 1 << 20,
+                        maxBytes > 0 ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8);
+                if (body != null) body[0] = text == null ? "" : text;
                 return null;
             } finally {
                 c.disconnect();
             }
-        } catch (java.io.IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             return e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        }
+    }
+
+    private static String readAll(java.io.InputStream in, int max, java.nio.charset.Charset charset) throws IOException {
+        if (in == null) return null;
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[16 * 1024];
+        try (java.io.InputStream stream = in) {
+            for (int read; out.size() < max && (read = stream.read(buffer, 0, Math.min(buffer.length, max - out.size()))) >= 0; ) {
+                out.write(buffer, 0, read);
+            }
+        }
+        return new String(out.toByteArray(), charset);
+    }
+
+    private static String read(File file) {
+        if (!file.isFile()) return null;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            byte[] bytes = new byte[(int) Math.min(file.length(), 256)];
+            int n = in.read(bytes);
+            return n > 0 ? new String(bytes, 0, n, StandardCharsets.US_ASCII).trim() : null;
+        } catch (IOException e) {
+            return null;
         }
     }
 
