@@ -687,9 +687,10 @@ public class CastActivity extends Activity {
         // Through Stremio's HLS converter when it works: Chromecasts cannot decode the DD+, AC3 or DTS
         // audio of most releases, and the converter turns it into AAC (the video is copied).
         if (hlsState == HLS_UNKNOWN) {
-            if (!Ffmpeg.installed(this)) {
+            String missing = Ffmpeg.missing(this);
+            if (missing != null) {
                 hlsState = HLS_OFF;
-                hlsProblem = "ffmpeg is not installed";
+                hlsProblem = missing;
             } else if (MediaUrls.isPlaylist(url)) {
                 hlsState = HLS_OFF;
                 hlsProblem = "the stream is a playlist already";
