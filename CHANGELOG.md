@@ -1,3 +1,13 @@
+## [1.2.0-dev.6](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.5...v1.2.0-dev.6) (2026-12-16)
+
+### ✨ New Features
+
+* convert Chromecast audio to AAC with a bundled ffmpeg ([7efc8f2](https://github.com/ZuricZ/streamio-cast/commit/7efc8f2d9d34276a1433dae8bc8344bd160954ef))
+
+### 🐛 Bug Fixes
+
+* send converted streams to Google's receiver, check the video track ([871092b](https://github.com/ZuricZ/streamio-cast/commit/871092b93577ad8915baa1435ba072c78232d7af))
+
 ## [1.2.0-dev.5](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.4...v1.2.0-dev.5) (2026-12-15)
 
 ### ✨ New Features
