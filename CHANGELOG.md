@@ -1,3 +1,9 @@
+## [1.2.0-dev.8](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.7...v1.2.0-dev.8) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* add ffmpeg to a base APK without native libraries ([87fd8bf](https://github.com/ZuricZ/streamio-cast/commit/87fd8bfb3e6e2fcf60347efa70505b65356bcadc))
+
 ## [1.2.0-dev.7](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.6...v1.2.0-dev.7) (2026-12-16)
 
 ### 🐛 Bug Fixes
