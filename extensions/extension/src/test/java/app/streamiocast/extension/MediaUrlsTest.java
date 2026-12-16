@@ -79,4 +79,36 @@ public class MediaUrlsTest {
         // Torrent streams have no extension.
         assertEquals("video/mp4", MediaUrls.guessContentType("http://127.0.0.1:11470/abc/0"));
     }
+
+    @Test
+    public void hlsUrlAsksTheConverterForAacStereo() {
+        String url = MediaUrls.hlsUrl("http://192.168.0.5:11470/abc/0?x=1&y=2", "192.168.0.5", "id1");
+        assertEquals("http://192.168.0.5:11470/hlsv2/id1/master.m3u8"
+                + "?mediaURL=http%3A%2F%2F192.168.0.5%3A11470%2Fabc%2F0%3Fx%3D1%26y%3D2"
+                + "&videoCodecs=h264&videoCodecs=hevc&videoCodecs=vp9&videoCodecs=av1"
+                + "&audioCodecs=aac&audioCodecs=mp3&audioCodecs=opus&maxAudioChannels=2", url);
+    }
+
+    @Test
+    public void hlsIdIsStablePerStream() {
+        assertEquals(MediaUrls.hlsId("http://h/a.mkv"), MediaUrls.hlsId("http://h/a.mkv"));
+        org.junit.Assert.assertNotEquals(MediaUrls.hlsId("http://h/a.mkv"), MediaUrls.hlsId("http://h/b.mkv"));
+        org.junit.Assert.assertTrue(MediaUrls.hlsId("http://h/a.mkv").matches("streamiocast-[0-9a-f]+"));
+    }
+
+    @Test
+    public void isPlaylistOnlyForHlsAndDash() {
+        org.junit.Assert.assertTrue(MediaUrls.isPlaylist("https://h/master.m3u8"));
+        org.junit.Assert.assertTrue(MediaUrls.isPlaylist("https://h/manifest.mpd"));
+        org.junit.Assert.assertFalse(MediaUrls.isPlaylist("https://h/a.mkv"));
+        org.junit.Assert.assertFalse(MediaUrls.isPlaylist("http://127.0.0.1:11470/abc/0"));
+    }
+
+    @Test
+    public void converterSideUrls() {
+        String hls = MediaUrls.hlsUrl("http://127.0.0.1:11470/abc/0", "192.168.0.5", "id1");
+        assertEquals(hls.replace("/id1/master.m3u8?", "/id1/video0/init.mp4?"), MediaUrls.hlsVideoInitUrl(hls));
+        assertEquals("http://127.0.0.1:11470/hlsv2/probe?mediaURL=http%3A%2F%2F127.0.0.1%3A11470%2Fabc%2F0",
+                MediaUrls.probeUrl("http://127.0.0.1:11470/abc/0"));
+    }
 }

@@ -71,6 +71,51 @@ public final class MediaUrls {
     }
 
     /**
+     * The address of Stremio's HLS converter for {@code sourceUrl}, as a Chromecast reaches it: the
+     * video copied (any codec listed, so never converted on the phone's CPU), the audio converted to
+     * stereo AAC unless it is AAC, MP3 or Opus already. The server reads {@code sourceUrl} itself, so
+     * a 127.0.0.1 link stays as it is.
+     *
+     * @param id The converter's id: the same id reuses the server's converter for that stream.
+     */
+    public static String hlsUrl(String sourceUrl, String lanIp, String id) {
+        StringBuilder url = new StringBuilder("http://").append(lanIp).append(":11470/hlsv2/")
+                .append(id).append("/master.m3u8?mediaURL=").append(encode(sourceUrl));
+        for (String codec : new String[]{"h264", "hevc", "vp9", "av1"}) url.append("&videoCodecs=").append(codec);
+        for (String codec : new String[]{"aac", "mp3", "opus"}) url.append("&audioCodecs=").append(codec);
+        return url.append("&maxAudioChannels=2").toString();
+    }
+
+    /** A converter id for a stream: the same stream gets the same id. */
+    public static String hlsId(String sourceUrl) {
+        return "streamiocast-" + Integer.toHexString(sourceUrl.hashCode());
+    }
+
+    /** Whether the link is already HLS or DASH, which the converter does not take. */
+    public static boolean isPlaylist(String url) {
+        String type = guessContentType(url);
+        return type.equals("application/x-mpegurl") || type.equals("application/dash+xml");
+    }
+
+    /** The converter's first video segment (init) for an {@link #hlsUrl} address. */
+    public static String hlsVideoInitUrl(String hlsUrl) {
+        return hlsUrl.replaceFirst("/master\\.m3u8\\?", "/video0/init.mp4?");
+    }
+
+    /** Stremio's server's ffprobe of a stream, asked on the phone itself. */
+    public static String probeUrl(String sourceUrl) {
+        return "http://127.0.0.1:11470/hlsv2/probe?mediaURL=" + encode(sourceUrl);
+    }
+
+    private static String encode(String s) {
+        try {
+            return URLEncoder.encode(s, "UTF-8");
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
      * @return Whether the url points at the phone itself (127.0.0.1, localhost, 0.0.0.0 or [::1]).
      */
     public static boolean isLoopback(String url) {

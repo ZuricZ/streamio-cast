@@ -188,6 +188,21 @@ Findings while building it:
 - The receiver falls back to `CC1AD845` by itself: once per cast after a session start, load or playback
   failure (reset when the next cast starts), and for good (SharedPreferences `app.streamiocast.cast`) only when
   the device reports APPLICATION_NOT_FOUND. CastActivity then shows "Use Stremio's receiver again".
+- Audio conversion (branch `feat/ffmpeg-audio`, 2026-12-15): Chromecasts cannot decode AC3/E-AC3/DTS, so
+  H.264 streams played silent. `server.js` mounts its HLS converter `/hlsv2/` on Android too and finds
+  ffmpeg through `FFMPEG_BIN`/`FFPROBE_BIN`. The patch adds an LGPL ffmpeg/ffprobe build
+  (`scripts/build-ffmpeg-android.sh`) as `lib/arm64-v8a/libstreamiocast_*.so` (Android 10+ runs programs
+  only from `nativeLibraryDir`; Stremio already has `extractNativeLibs=true`), `Ffmpeg.exportForServer`
+  sets the two variables in `Application.onCreate` (it runs in the server process too), and CastActivity
+  sends Chromecasts `/hlsv2/<id>/master.m3u8?mediaURL=…&audioCodecs=aac…&maxAudioChannels=2` (video copied,
+  audio to stereo AAC). Before that it asks `/hlsv2/probe?mediaURL=` (codecs; converts only when the first
+  audio is not aac/mp3/opus and the video is one the converter copies) and fetches the master playlist and
+  `video0/init.mp4` (fails at once when the server would need libx264, which the LGPL build lacks; the
+  master playlist alone says OK then). Converted streams go to Google's receiver (`CC1AD845`), for this
+  cast only: Stremio's receiver plays HLS through hls.js, seeks to `media.currentTime` (never set, so it
+  starts at 0) and retries hls.js errors forever without reporting them. Any failure falls back to the
+  raw URL. Checked on a PC with Stremio's real `server.js` and the Linux build (E-AC3 5.1 became AAC
+  stereo); not yet on a phone. DLNA still gets the raw URL.
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
 
 ## References
