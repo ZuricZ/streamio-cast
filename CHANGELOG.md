@@ -1,3 +1,9 @@
+## [1.2.0-dev.9](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.8...v1.2.0-dev.9) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* pick the receiver before connecting, not by reconnecting ([328e644](https://github.com/ZuricZ/streamio-cast/commit/328e64495b33f46994e0921314befef46e2f2e4f))
+
 ## [1.2.0-dev.8](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.7...v1.2.0-dev.8) (2026-12-16)
 
 ### 🐛 Bug Fixes
