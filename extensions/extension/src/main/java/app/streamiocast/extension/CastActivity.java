@@ -1178,7 +1178,9 @@ public class CastActivity extends Activity {
                             break;
                         }
                     }
-                    if (!up) problem = "the converter did not start";
+                    // Android may refuse the service (an app in the background, some phones): then
+                    // here, for as long as Android lets the app run.
+                    if (!up && !Ffmpeg.startServer(app)) problem = "the converter did not start";
                     key = Ffmpeg.key(app);
                     if (problem == null && key == null) problem = "no converter key";
                 }

@@ -68,6 +68,7 @@ internal val castResourcesPatch = patch {
                 "android.permission.FOREGROUND_SERVICE",
                 "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
                 "android.permission.POST_NOTIFICATIONS",
+                "android.permission.WAKE_LOCK",
             )) {
                 if (permission in permissions) continue
                 manifest.root.insertChild(application.index, "uses-permission") {

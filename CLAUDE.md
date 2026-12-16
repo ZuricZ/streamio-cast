@@ -228,7 +228,9 @@ Findings while building it:
   service. `CastService` (main process, `foregroundServiceType="mediaPlayback"`; Stremio 2.7.0 already has
   the permissions) runs from the first load of a Cast session ("Casting to <TV>" notification with "Stop
   casting") and stops 20 s after the session ends (3 min if none ever connected). It holds the converter
-  and ticks the subtitle feed. Torrents also need Stremio's own server, which stops in the background
+  and ticks the subtitle feed, with a partial wake lock and a Wi-Fi lock (as ExoPlayer for network streams);
+  a suspended or resuming session counts as connected. If Android refuses the service, the converter starts
+  in the activity's process. Torrents also need Stremio's own server, which stops in the background
   unless Stremio's "Run in the background" setting is on; the patch cannot change that.
 - Subtitles through the Cast connection (same branch; user report: no subtitles on dev.10). The receiver
   fetched them from the phone over plain http from an https page; current Chrome blocks that (mixed

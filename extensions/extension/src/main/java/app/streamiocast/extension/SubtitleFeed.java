@@ -37,6 +37,10 @@ final class SubtitleFeed {
     private static final long REFILL_BEFORE_MS = 3 * 60_000;
     /** A part starts this far before the current position. */
     private static final long LEAD_MS = 15_000;
+    /** At most one part this often while playing on; a seek out of the part sends one at once. */
+    private static final long MIN_RESEND_MS = 20_000;
+    /** A failed fetch of the subtitle is tried again after this. */
+    private static final long RETRY_MS = 30_000;
 
     private static final Executor IO = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -52,6 +56,9 @@ final class SubtitleFeed {
     private static String fontSize;
     /** The part on the TV, in the shifted time; null when none was sent. */
     private static Vtt.Window sent;
+    private static long sentAtMs;
+    /** When a failed fetch is tried again, or 0. */
+    private static long retryAtMs;
 
     private SubtitleFeed() {
     }
@@ -70,7 +77,7 @@ final class SubtitleFeed {
         shiftMs = shift;
         delayMs = delay;
         fontSize = size;
-        if (!url.equals(source)) {
+        if (!url.equals(source) || (cues.isEmpty() && !loading)) {
             source = url;
             cues = Collections.emptyList();
             sent = null;
@@ -105,6 +112,7 @@ final class SubtitleFeed {
     /** Stops sending (the cast ended). */
     static void stop() {
         source = null;
+        retryAtMs = 0;
         cues = Collections.emptyList();
         sent = null;
     }
@@ -115,17 +123,26 @@ final class SubtitleFeed {
      * after a seek out of it.
      */
     static void tick() {
-        if (!active() || loading || cues.isEmpty()) return;
+        if (!active() || loading) return;
+        if (cues.isEmpty()) {
+            if (retryAtMs != 0 && android.os.SystemClock.uptimeMillis() >= retryAtMs) load(source);
+            return;
+        }
         long at = subtitleTime();
         if (at < 0) return;
-        if (sent == null || at < sent.fromMs
-                || (sent.toMs != Long.MAX_VALUE && at > sent.toMs - REFILL_BEFORE_MS)) {
+        if (sent == null || at < sent.fromMs || at >= sent.toMs) {
             send();
+            return;
         }
+        if (sent.toMs == Long.MAX_VALUE) return;
+        // Dense subtitles fill a part with less than REFILL_BEFORE_MS: refill halfway through then.
+        long refill = Math.min(REFILL_BEFORE_MS, (sent.toMs - sent.fromMs) / 2);
+        if (at > sent.toMs - refill && android.os.SystemClock.uptimeMillis() - sentAtMs >= MIN_RESEND_MS) send();
     }
 
     private static void load(String url) {
         loading = true;
+        retryAtMs = 0;
         IO.execute(() -> {
             String[] body = new String[1];
             String problem = Ffmpeg.httpGet(url, body);
@@ -134,7 +151,9 @@ final class SubtitleFeed {
                 if (!url.equals(source)) return;
                 loading = false;
                 if (problem != null || parsed.isEmpty()) {
-                    Log.w(CastHook.TAG, "Subtitles could not be read: " + (problem != null ? problem : "no cues"));
+                    Log.w(CastHook.TAG, "Subtitles could not be read: " + (problem != null ? problem : "no cues")
+                            + "; trying again in " + RETRY_MS / 1000 + " s");
+                    retryAtMs = android.os.SystemClock.uptimeMillis() + RETRY_MS;
                     return;
                 }
                 Log.i(CastHook.TAG, "Subtitles: " + parsed.size() + " cues");
@@ -169,6 +188,7 @@ final class SubtitleFeed {
                 if (!status.isSuccess()) Log.w(CastHook.TAG, "Subtitle message failed: " + status);
             });
             sent = window;
+            sentAtMs = android.os.SystemClock.uptimeMillis();
             Log.i(CastHook.TAG, "Subtitles sent: " + window.cues + " cues from " + window.fromMs + " ms"
                     + (window.toMs == Long.MAX_VALUE ? " to the end" : " to " + window.toMs + " ms")
                     + ", delay " + delayMs + " ms");

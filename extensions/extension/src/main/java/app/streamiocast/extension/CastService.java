@@ -41,6 +41,9 @@ public class CastService extends Service {
     private static volatile boolean running;
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** The converter streams to the TV with the phone locked: the CPU and Wi-Fi stay awake for it. */
+    private android.os.PowerManager.WakeLock wakeLock;
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
     private String device;
     private long idleSinceMs = -1;
     private boolean hadSession;
@@ -95,6 +98,7 @@ public class CastService extends Service {
         running = true;
         goForeground();
         Ffmpeg.startServer(this);
+        holdLocks();
         main.postDelayed(tick, TICK_MS);
     }
 
@@ -118,6 +122,8 @@ public class CastService extends Service {
     public void onDestroy() {
         running = false;
         main.removeCallbacks(tick);
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         Ffmpeg.stopServer();
         SubtitleFeed.stop();
         super.onDestroy();
@@ -128,11 +134,34 @@ public class CastService extends Service {
         return null;
     }
 
+    @SuppressWarnings("deprecation")
+    private void holdLocks() {
+        try {
+            android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
+            if (power != null) {
+                wakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "streamiocast:casting");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire();
+            }
+            android.net.wifi.WifiManager wifi = getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+            if (wifi != null) {
+                // As ExoPlayer's wake mode for network streams.
+                wifiLock = wifi.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "streamiocast:casting");
+                wifiLock.setReferenceCounted(false);
+                wifiLock.acquire();
+            }
+        } catch (RuntimeException e) {
+            Log.w(CastHook.TAG, "Could not keep the phone awake for casting", e);
+        }
+    }
+
     private static boolean connected() {
         CastContext context = CastContext.getSharedInstance();
         if (context == null) return false;
         CastSession session = context.getSessionManager().getCurrentCastSession();
-        return session != null && (session.isConnected() || session.isConnecting());
+        // Suspended or resuming: the phone lost the connection for a moment, and the TV plays on.
+        return session != null && (session.isConnected() || session.isConnecting()
+                || session.isSuspended() || session.isResuming());
     }
 
     private void goForeground() {
