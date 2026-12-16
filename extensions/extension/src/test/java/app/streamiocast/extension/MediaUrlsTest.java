@@ -81,19 +81,19 @@ public class MediaUrlsTest {
     }
 
     @Test
-    public void hlsUrlAsksTheConverterForAacStereo() {
-        String url = MediaUrls.hlsUrl("http://192.168.0.5:11470/abc/0?x=1&y=2", "192.168.0.5", "id1");
-        assertEquals("http://192.168.0.5:11470/hlsv2/id1/master.m3u8"
-                + "?mediaURL=http%3A%2F%2F192.168.0.5%3A11470%2Fabc%2F0%3Fx%3D1%26y%3D2"
-                + "&videoCodecs=h264&videoCodecs=hevc&videoCodecs=vp9&videoCodecs=av1"
-                + "&audioCodecs=aac&audioCodecs=mp3&audioCodecs=opus&maxAudioChannels=2", url);
-    }
-
-    @Test
-    public void hlsIdIsStablePerStream() {
-        assertEquals(MediaUrls.hlsId("http://h/a.mkv"), MediaUrls.hlsId("http://h/a.mkv"));
-        org.junit.Assert.assertNotEquals(MediaUrls.hlsId("http://h/a.mkv"), MediaUrls.hlsId("http://h/b.mkv"));
-        org.junit.Assert.assertTrue(MediaUrls.hlsId("http://h/a.mkv").matches("streamiocast-[0-9a-f]+"));
+    public void converterUrlsCarryTheKeyStartAndSource() {
+        String source = "http://127.0.0.1:11470/abc/0?x=1&y=2";
+        assertEquals("http://192.168.0.5:11471/convert?k=key1&t=1017.500"
+                + "&u=http%3A%2F%2F127.0.0.1%3A11470%2Fabc%2F0%3Fx%3D1%26y%3D2",
+                MediaUrls.convertUrl(source, "192.168.0.5", "key1", 1_017_500));
+        assertEquals("http://127.0.0.1:11471/start?k=key1&t=0.000"
+                + "&u=http%3A%2F%2F127.0.0.1%3A11470%2Fabc%2F0%3Fx%3D1%26y%3D2",
+                MediaUrls.convertStartUrl(source, "key1", 0));
+        assertEquals("http://192.168.0.5:11471/subtitles?k=key1&shift=1014000"
+                + "&u=http%3A%2F%2F127.0.0.1%3A11470%2Fsubtitles.vtt%3Ffrom%3Dx",
+                MediaUrls.convertSubtitleUrl("http://127.0.0.1:11470/subtitles.vtt?from=x", "192.168.0.5", "key1", 1_014_000));
+        assertEquals("http://127.0.0.1:11470/hlsv2/probe?mediaURL=http%3A%2F%2F127.0.0.1%3A11470%2Fabc%2F0",
+                MediaUrls.probeUrl("http://127.0.0.1:11470/abc/0"));
     }
 
     @Test
@@ -102,32 +102,5 @@ public class MediaUrlsTest {
         org.junit.Assert.assertTrue(MediaUrls.isPlaylist("https://h/manifest.mpd"));
         org.junit.Assert.assertFalse(MediaUrls.isPlaylist("https://h/a.mkv"));
         org.junit.Assert.assertFalse(MediaUrls.isPlaylist("http://127.0.0.1:11470/abc/0"));
-    }
-
-    @Test
-    public void converterSideUrls() {
-        String hls = MediaUrls.hlsUrl("http://127.0.0.1:11470/abc/0", "192.168.0.5", "id1");
-        assertEquals(hls.replace("/id1/master.m3u8?", "/id1/video0/init.mp4?"), MediaUrls.hlsVideoInitUrl(hls));
-        assertEquals("http://127.0.0.1:11470/hlsv2/probe?mediaURL=http%3A%2F%2F127.0.0.1%3A11470%2Fabc%2F0",
-                MediaUrls.probeUrl("http://127.0.0.1:11470/abc/0"));
-    }
-
-    @Test
-    public void findsTheSegmentAtAPosition() {
-        String playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI=\"video0/init.mp4?q\"\n"
-                + "#EXTINF:6.000000,\nvideo0/segment1.m4s?q\n#EXTINF:6.000000,\nvideo0/segment2.m4s?q\n"
-                + "#EXTINF:4.5,\nvideo0/segment3.m4s?q\n#EXT-X-ENDLIST";
-        assertEquals("video0/segment1.m4s?q", MediaUrls.hlsSegmentAt(playlist, 0));
-        assertEquals("video0/segment2.m4s?q", MediaUrls.hlsSegmentAt(playlist, 6));
-        assertEquals("video0/segment3.m4s?q", MediaUrls.hlsSegmentAt(playlist, 15.9));
-        assertEquals("video0/segment3.m4s?q", MediaUrls.hlsSegmentAt(playlist, 99));
-        org.junit.Assert.assertNull(MediaUrls.hlsSegmentAt("#EXTM3U\n", 1));
-    }
-
-    @Test
-    public void trackAndBaseOfAConverterAddress() {
-        String hls = MediaUrls.hlsUrl("http://127.0.0.1:11470/abc/0", "192.168.0.5", "id1");
-        assertEquals("http://192.168.0.5:11470/hlsv2/id1/", MediaUrls.hlsBase(hls));
-        assertEquals(hls.replace("/master.m3u8?", "/audio0.m3u8?"), MediaUrls.hlsTrackUrl(hls, "audio0"));
     }
 }

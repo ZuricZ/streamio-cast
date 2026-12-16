@@ -19,8 +19,6 @@ import androidx.mediarouter.media.MediaRouter;
 import com.google.android.gms.cast.Cast;
 import com.google.android.gms.cast.CastMediaControlIntent;
 import com.google.android.gms.cast.CastStatusCodes;
-import com.google.android.gms.cast.HlsSegmentFormat;
-import com.google.android.gms.cast.HlsVideoSegmentFormat;
 import com.google.android.gms.cast.MediaError;
 import com.google.android.gms.cast.MediaInfo;
 import com.google.android.gms.cast.MediaLoadRequestData;
@@ -59,6 +57,12 @@ public class CastActivity extends Activity {
     /** Stremio's default seek time for its skip buttons. */
     private static final long SEEK_STEP_MS = 10_000;
     private static final long SUBTITLE_TRACK_ID = 1;
+    /**
+     * The converter's Matroska stream. Stremio's receiver plays any video/ type in a plain video
+     * element, as desktop Stremio casts it. Google's receiver is told MP4, which it plays the same
+     * way (the Chromecast reads the container from the data, not the type).
+     */
+    private static final String CONVERTED_TYPE = "video/x-matroska", CONVERTED_TYPE_GOOGLE = "video/mp4";
     private static final double VOLUME_STEP = 0.05;
     private static final long SUBTITLE_DELAY_STEP_MS = 250;
     private static final long SUBTITLE_DELAY_MAX_MS = 60_000;
@@ -73,8 +77,6 @@ public class CastActivity extends Activity {
     private static final Executor BACKGROUND = Executors.newSingleThreadExecutor();
     /** The audio converter check, which can take most of a minute: not on BACKGROUND, which starts casts. */
     private static final Executor CONVERTER_CHECK = Executors.newCachedThreadPool();
-    /** Failed converter checks in this process: the server keeps a failed probe per converter id. */
-    private static int converterFailures;
     /** DLNA commands, one at a time and in order. */
     private static final Executor DLNA_IO = Executors.newSingleThreadExecutor();
     /** Picker ids of DLNA renderers; Cast routes have MediaRouter's ids. */
@@ -165,12 +167,18 @@ public class CastActivity extends Activity {
 
     private CastRemoteView remote;
 
-    /** Whether the Chromecast gets the stream through Stremio's HLS converter (audio as AAC). */
-    private static final int HLS_UNKNOWN = 0, HLS_CHECKING = 1, HLS_ON = 2, HLS_OFF = 3;
-    private int hlsState = HLS_UNKNOWN;
-    private String hlsCastUrl;
+    /** Whether the Chromecast gets the stream through the audio converter ({@link ConvertServer}). */
+    private static final int CONVERT_UNKNOWN = 0, CONVERT_CHECKING = 1, CONVERT_ON = 2, CONVERT_OFF = 3;
+    private int convertState = CONVERT_UNKNOWN;
+    private String convertKey, convertLanIp;
+    /** The length of the stream, from the probe: a converted stream has none of its own. */
+    private long convertDurationMs;
+    /** The start asked of the converter for the loaded stream, and where it really starts (a keyframe). */
+    private long convertStartMs = -1, convertOffsetMs;
+    /** A converted stream is loading: the old one still reports its own time until it is replaced. */
+    private boolean convertLoading;
     /** Why the converter is not used, for the error dialog; null while it is or before the check. */
-    private String hlsProblem;
+    private String convertProblem;
     /** Counts loads, so the result of an older load is ignored. */
     private int loadGeneration;
     /** The address the Chromecast was last given, to tell its status from an older stream's. */
@@ -180,8 +188,6 @@ public class CastActivity extends Activity {
     private boolean stallChecking;
     private static final long STALL_MS = 30_000;
     private final Runnable stallWatch = this::checkStall;
-    /** A Chromecast picked while the audio check runs: connected once the check says which receiver. */
-    private String pendingRouteId;
     /** After a receiver change on a connected device: the reconnect has not happened in time. */
     private final Runnable reconnectTimeout = () -> {
         if (isGone() || connectedSession() != null || dlnaSession != null) return;
@@ -344,9 +350,17 @@ public class CastActivity extends Activity {
         int state = client == null ? MediaStatus.PLAYER_STATE_UNKNOWN : client.getPlayerState();
         boolean playing = state == MediaStatus.PLAYER_STATE_PLAYING || state == MediaStatus.PLAYER_STATE_PAUSED
                 || state == MediaStatus.PLAYER_STATE_BUFFERING;
-        if (!playing || totalMs <= 0) return;
-        lastPositionMs = progressMs;
-        durationMs = totalMs;
+        if (!playing) return;
+        if (converting()) {
+            // The converted stream starts at convertOffsetMs and has no length of its own.
+            if (convertLoading) return;
+            lastPositionMs = convertOffsetMs + progressMs;
+            if (convertDurationMs > 0) durationMs = convertDurationMs;
+        } else {
+            if (totalMs <= 0) return;
+            lastPositionMs = progressMs;
+            durationMs = totalMs;
+        }
         updateProgress();
         updateResult();
     };
@@ -432,7 +446,6 @@ public class CastActivity extends Activity {
         // A fallback after a playback error was for that cast only.
         ReceiverChoice.newCast();
         castProblems.clear();
-        if (hlsState == HLS_ON && ReceiverChoice.canFallBack(this)) ReceiverChoice.useFallback(this, false);
         if (!isActive(current)) ReceiverChoice.apply(this, context);
         updateReceiverButton();
         if (dlnaSession != null && !dlnaSession.ended) {
@@ -561,13 +574,6 @@ public class CastActivity extends Activity {
         dismissPicker();
         lastRouteId = route.getId();
         CastSession current = castContext == null ? null : castContext.getSessionManager().getCurrentCastSession();
-        if (hlsState == HLS_CHECKING && !isActive(current)) {
-            // Connect once the check says whether Google's receiver is needed: changing the receiver
-            // of a connected device means a new connection.
-            pendingRouteId = route.getId();
-            setStatus("Checking the audio…");
-            return;
-        }
         if (route.isSelected() && current != null && current.isConnected()) {
             // Selecting the selected route again does nothing: use its session.
             loadOn(current);
@@ -707,15 +713,18 @@ public class CastActivity extends Activity {
             showError("Connect the phone to Wi-Fi: the Chromecast cannot reach this stream otherwise.");
             return;
         }
-        // Through Stremio's HLS converter when it works: Chromecasts cannot decode the DD+, AC3 or DTS
-        // audio of most releases, and the converter turns it into AAC (the video is copied).
-        if (hlsState == HLS_UNKNOWN) startConverterCheck();
-        if (hlsState == HLS_CHECKING) {
+        // Through the audio converter when the Chromecast cannot play the audio (DD+, AC3, DTS):
+        // the video is copied, the audio becomes AAC.
+        if (convertState == CONVERT_UNKNOWN) startConverterCheck();
+        if (convertState == CONVERT_CHECKING) {
             setStatus("Checking the audio…");
             return;
         }
-        if (hlsState == HLS_ON) castUrl = hlsCastUrl;
-        boolean hls = hlsState == HLS_ON;
+        boolean converted = converting();
+        if (converted) {
+            if (convertStartMs != lastPositionMs) startConvertAt(lastPositionMs);
+            castUrl = MediaUrls.convertUrl(url, convertLanIp, convertKey, convertStartMs);
+        }
 
         loadedSessionId = sessionId;
         playbackErrorShown = false;
@@ -725,8 +734,7 @@ public class CastActivity extends Activity {
         checkStream(castUrl);
 
         boolean stremioReceiver = !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(session));
-        // Stremio's receiver applies the delay itself (sendSubtitle); for Google's the server does.
-        String subtitle = MediaUrls.subtitleUrl(subtitleUrl, lanIp, stremioReceiver ? 0 : subtitleDelayMs);
+        String subtitle = receiverSubtitleUrl(lanIp, stremioReceiver);
         castSubtitle = subtitle;
         castSubtitleToStremio = stremioReceiver;
         remote.setSubtitlesVisible(subtitle != null);
@@ -742,17 +750,22 @@ public class CastActivity extends Activity {
 
         MediaMetadata metadata = new MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE);
         metadata.putString(MediaMetadata.KEY_TITLE, MediaUrls.titleFrom(streamUri));
+        if (converted) {
+            // Stremio's receiver shows its time bar from these, as desktop Stremio sends them for a
+            // converted stream: where it starts (s) and how long the whole video is (ms).
+            metadata.putDouble("seekTime", convertOffsetMs / 1000.0);
+            if (convertDurationMs > 0) metadata.putDouble("duration", convertDurationMs);
+        }
         MediaInfo.Builder infoBuilder = new MediaInfo.Builder(castUrl)
                 .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
-                .setContentType(MediaUrls.guessContentType(castUrl))
+                .setContentType(converted ? (stremioReceiver ? CONVERTED_TYPE : CONVERTED_TYPE_GOOGLE)
+                        : MediaUrls.guessContentType(castUrl))
                 .setMetadata(metadata);
-        if (hls) {
-            // The converter makes fMP4 segments; Google's receiver needs to be told.
-            infoBuilder.setHlsSegmentFormat(HlsSegmentFormat.FMP4).setHlsVideoSegmentFormat(HlsVideoSegmentFormat.FMP4);
-        }
+        if (converted && convertDurationMs > 0) infoBuilder.setStreamDuration(convertDurationMs);
         MediaLoadRequestData.Builder requestBuilder = new MediaLoadRequestData.Builder()
                 .setAutoplay(true)
-                .setCurrentTime(lastPositionMs);
+                // A converted stream starts where it was asked to: its own time starts at 0.
+                .setCurrentTime(converted ? 0 : lastPositionMs);
         // Google's receiver shows a standard text track. Stremio's reads subtitles from a message
         // after the load (sendSubtitle): for plain video it ignores the tracks of the load request.
         if (subtitle != null && !stremioReceiver) {
@@ -774,26 +787,29 @@ public class CastActivity extends Activity {
         Log.i(CastHook.TAG, "Loading " + castUrl + " at " + lastPositionMs + " ms");
         setStatus("Loading…");
         main.removeCallbacks(stallWatch);
-        if (hls) {
+        if (converted) {
             stallPositionMs = -1;
             stallChecking = false;
             main.postDelayed(stallWatch, 5000);
         }
+        convertLoading = converted;
         client.load(request).setResultCallback(result -> {
             // A later load (the raw stream after a converter failure, another receiver) replaced it.
             if (generation != loadGeneration || isGone()) return;
+            convertLoading = false;
             if (result.getStatus().isSuccess()) {
-                if (stremioReceiver) sendSubtitle(session, subtitle);
+                // castSubtitle: the converter may have said meanwhile where the stream starts.
+                if (stremioReceiver) sendSubtitle(session, castSubtitle);
                 // The receiver may be buffering still: show its state, not "Playing".
                 setStatus("Playing");
                 updateControls();
             } else {
                 String reason = CastStatusCodes.getStatusCodeString(result.getStatus().getStatusCode());
                 Log.w(CastHook.TAG, "Load failed: " + reason);
-                castProblems.add(receiverName(appIdOf(session)) + ": could not load" + (hls ? " the converted stream" : "")
+                castProblems.add(receiverName(appIdOf(session)) + ": could not load" + (converted ? " the converted stream" : "")
                         + " (" + reason + (lastMediaError != null ? "; " + lastMediaError : "") + ")");
                 loadedSessionId = null;
-                if (hls && retryWithoutHls(session, "load failed")) return;
+                if (converted && playOriginal(session, "load failed")) return;
                 if (tryFallback(reason, false)) return;
                 showCastError("The Cast device could not load the stream (" + reason + ").");
             }
@@ -828,6 +844,19 @@ public class CastActivity extends Activity {
         } catch (JSONException | RuntimeException e) {
             Log.w(CastHook.TAG, "Subtitle message failed", e);
         }
+    }
+
+    /**
+     * The subtitle link for the receiver. Stremio's receiver applies the delay itself (sendSubtitle);
+     * for Google's, Stremio's server does. A converted stream's time 0 is {@link #convertOffsetMs} of
+     * the original, so the converter serves its subtitle moved that much earlier.
+     */
+    private String receiverSubtitleUrl(String lanIp, boolean stremioReceiver) {
+        long delay = stremioReceiver ? 0 : subtitleDelayMs;
+        if (!converting()) return MediaUrls.subtitleUrl(subtitleUrl, lanIp, delay);
+        String onPhone = MediaUrls.subtitleUrl(subtitleUrl, "127.0.0.1", delay);
+        return onPhone == null || lanIp == null ? null
+                : MediaUrls.convertSubtitleUrl(onPhone, convertLanIp, convertKey, convertOffsetMs);
     }
 
     private RemoteMediaClient client() {
@@ -868,9 +897,9 @@ public class CastActivity extends Activity {
                         playbackErrorShown = true;
                         CastSession session = connectedSession();
                         castProblems.add((session == null ? "Receiver" : receiverName(appIdOf(session)))
-                                + ": playback error" + (hlsState == HLS_ON ? " with the converted stream" : "")
+                                + ": playback error" + (convertState == CONVERT_ON ? " with the converted stream" : "")
                                 + (lastMediaError != null ? " (" + lastMediaError + ")" : ""));
-                        if (hlsState == HLS_ON && session != null && retryWithoutHls(session, "playback error")) return;
+                        if (convertState == CONVERT_ON && session != null && playOriginal(session, "playback error")) return;
                         if (!tryFallback("playback error", false)) showCastError("The Cast device could not play the stream.");
                     }
                 } else if (status.getIdleReason() == MediaStatus.IDLE_REASON_FINISHED) {
@@ -1028,7 +1057,7 @@ public class CastActivity extends Activity {
     }
 
     private void seekBy(long deltaMs) {
-        if (dlnaSession != null) {
+        if (dlnaSession != null || converting()) {
             seekTo(lastPositionMs + deltaMs);
             return;
         }
@@ -1039,6 +1068,10 @@ public class CastActivity extends Activity {
     private void seekTo(long positionMs) {
         if (dlnaSession != null) {
             seekDlna(positionMs);
+            return;
+        }
+        if (converting()) {
+            seekConverted(positionMs);
             return;
         }
         RemoteMediaClient client = client();
@@ -1092,83 +1125,130 @@ public class CastActivity extends Activity {
     }
 
     /**
-     * Whether the Chromecast gets the stream through Stremio's HLS converter: Chromecasts cannot decode
-     * the DD+, AC3 or DTS audio of most releases, and the converter turns it into AAC (the video is
-     * copied). Runs once per cast screen, from its start.
+     * Whether the Chromecast gets the stream through the patch's audio converter ({@link ConvertServer}):
+     * Chromecasts cannot decode the DD+, AC3, DTS or TrueHD audio of most releases. As desktop Stremio
+     * does, ffmpeg copies the video and converts the audio to stereo AAC, in one Matroska stream that
+     * Stremio's receiver plays like any video. Runs once per cast screen, from its start.
      */
     private void startConverterCheck() {
-        if (hlsState != HLS_UNKNOWN) return;
+        if (convertState != CONVERT_UNKNOWN) return;
         String url = streamUri.toString();
         String lanIp = MediaUrls.lanIpv4(this);
         String missing = Ffmpeg.missing(this);
         if (missing != null) {
-            hlsState = HLS_OFF;
-            hlsProblem = missing;
+            convertState = CONVERT_OFF;
+            convertProblem = missing;
         } else if (MediaUrls.isPlaylist(url)) {
-            hlsState = HLS_OFF;
-            hlsProblem = "the stream is a playlist already";
+            convertState = CONVERT_OFF;
+            convertProblem = "the stream is a playlist";
         } else if (lanIp == null) {
-            hlsState = HLS_OFF;
-            hlsProblem = "the phone has no Wi-Fi address";
+            convertState = CONVERT_OFF;
+            convertProblem = "the phone has no Wi-Fi address";
         } else {
-            hlsState = HLS_CHECKING;
-            String id = MediaUrls.hlsId(url) + (converterFailures > 0 ? "-" + converterFailures : "");
-            String hls = MediaUrls.hlsUrl(url, lanIp, id);
+            convertState = CONVERT_CHECKING;
             Context app = getApplicationContext();
+            long at = lastPositionMs;
             CONVERTER_CHECK.execute(() -> {
-                // Converted only when the Chromecast cannot play the audio: Stremio's receiver,
-                // which plays the stream as it is, keeps its subtitle controls then.
-                String notNeeded = Ffmpeg.checkCodecs(url);
-                String problem = notNeeded != null ? notNeeded : Ffmpeg.checkConverter(app, hls);
-                Log.i(CastHook.TAG, "HLS converter " + hls + ": " + (problem == null ? "ok" : problem));
-                main.post(() -> onConverterChecked(hls, problem, notNeeded == null && problem != null));
+                // Only when the Chromecast cannot play the audio: otherwise the stream goes as it is,
+                // with its byte ranges, so the TV seeks in it by itself.
+                Ffmpeg.Codecs codecs = Ffmpeg.checkCodecs(url);
+                String problem = codecs.whyNot;
+                String key = null;
+                if (problem == null) {
+                    // Started in Stremio's server process; else here, while the cast screen is open.
+                    if (!Ffmpeg.ping() && !Ffmpeg.startServer(app)) problem = "the converter did not start";
+                    key = Ffmpeg.key(app);
+                    if (problem == null && key == null) problem = "no converter key";
+                }
+                if (problem == null) problem = Ffmpeg.checkConverted(app, MediaUrls.convertUrl(url, lanIp, key, at));
+                Log.i(CastHook.TAG, "Audio converter: " + (problem == null ? "ok" : problem));
+                String result = problem;
+                String convertKey = key;
+                main.post(() -> onConverterChecked(convertKey, lanIp, codecs.durationMs, result));
             });
         }
     }
 
-    /**
-     * The converter check is done. The converted stream goes to Google's receiver: Stremio's plays HLS
-     * with hls.js from the start (it ignores the start position) and never reports its errors.
-     */
-    private void onConverterChecked(String hls, String problem, boolean failed) {
-        if (isGone() || hlsState != HLS_CHECKING) return;
-        hlsCastUrl = hls;
-        hlsProblem = problem;
-        hlsState = problem == null ? HLS_ON : HLS_OFF;
-        if (failed) converterFailures++;
-        boolean toDefault = hlsState == HLS_ON && !triedFallback && ReceiverChoice.canFallBack(this);
+    /** The converter check is done: load on the device if it connected meanwhile. */
+    private void onConverterChecked(String key, String lanIp, long durationMs, String problem) {
+        if (isGone() || convertState != CONVERT_CHECKING) return;
+        convertKey = key;
+        convertLanIp = lanIp;
+        convertDurationMs = durationMs;
+        if (durationMs > 0) this.durationMs = durationMs;
+        convertProblem = problem;
+        convertState = problem == null ? CONVERT_ON : CONVERT_OFF;
         CastSession connected = connectedSession();
-        if (connected == null) {
-            if (toDefault) {
-                // Not connected yet: the next connection starts with Google's receiver.
-                Log.i(CastHook.TAG, "Converted audio: the Default Media Receiver for this cast");
-                ReceiverChoice.useFallback(this, false);
-                if (castContext != null && !isCastSessionActive()) {
-                    ReceiverChoice.apply(this, castContext);
-                    if (router != null) router.removeCallback(routerCallback);
-                    selector = null;
-                    if (pickerDialog != null && pickerDialog.isShowing()) showPicker();
-                }
-            }
-            String route = pendingRouteId;
-            pendingRouteId = null;
-            if (route != null) selectRoute(route);
-            return;
-        }
-        if (toDefault && castContext != null && !CastConfig.DEFAULT_MEDIA_RECEIVER.equals(appIdOf(connected))) {
-            Log.i(CastHook.TAG, "Converted audio: switching to the Default Media Receiver for this cast");
-            switchToDefaultReceiver(false, "Converting the audio for the Chromecast. Switching to Google's receiver…");
-            return;
-        }
-        loadOn(connected);
+        if (connected != null) loadOn(connected);
     }
 
     /**
+     * A converted stream starts at the keyframe before the asked position (the video is copied, so
+     * ffmpeg cannot cut elsewhere). Until the converter says which, the asked position stands in;
+     * the lookup runs next to the load, as it reads the same part of the stream.
+     */
+    private void startConvertAt(long positionMs) {
+        convertStartMs = positionMs;
+        convertOffsetMs = positionMs;
+        if (positionMs <= 0) return;
+        String url = streamUri.toString();
+        String key = convertKey;
+        CONVERTER_CHECK.execute(() -> {
+            long start = Ffmpeg.convertStartMs(url, key, positionMs);
+            main.post(() -> {
+                if (isGone() || !converting() || convertStartMs != positionMs) return;
+                if (start < 0) {
+                    Log.w(CastHook.TAG, "The converter did not say where the stream starts; using " + positionMs + " ms");
+                    return;
+                }
+                convertOffsetMs = start;
+                CastSession session = connectedSession();
+                // Google's receiver has its subtitle link from the load; Stremio's takes a new one.
+                if (session != null && castSubtitle != null && castSubtitleToStremio) {
+                    castSubtitle = receiverSubtitleUrl(convertLanIp, true);
+                    sendSubtitle(session, castSubtitle);
+                }
+            });
+        });
+    }
+
+    /** Whether the stream goes through the converter: its time 0 is {@link #convertOffsetMs} of the original. */
+    private boolean converting() {
+        return convertState == CONVERT_ON && dlnaSession == null;
+    }
+
+    /**
+     * A converted stream has no byte ranges, so the TV cannot seek in it: it is loaded again from
+     * the new position, as desktop Stremio does.
+     */
+    private void seekConverted(long positionMs) {
+        CastSession session = connectedSession();
+        if (session == null) return;
+        long max = convertDurationMs > 0 ? convertDurationMs - 5000 : Long.MAX_VALUE;
+        lastPositionMs = Math.max(0, Math.min(positionMs, max));
+        updateProgress();
+        updateResult();
+        // The old stream plays on until the new one loads: its time is not the position any more.
+        convertLoading = true;
+        setStatus("Seeking…");
+        // Several taps on skip make one load, from where they end.
+        main.removeCallbacks(convertSeek);
+        main.postDelayed(convertSeek, 800);
+    }
+
+    private final Runnable convertSeek = () -> {
+        CastSession session = connectedSession();
+        if (isGone() || session == null || !converting()) return;
+        loadedSessionId = null;
+        loadOn(session);
+    };
+
+    /**
      * Every 5 s while the converted stream is cast: if the TV has not moved on for {@link #STALL_MS}
-     * (still loading, or buffering), fetch what it is waiting for from the phone and say what happened.
+     * (still loading, or buffering), check the converter again and say what happened.
      */
     private void checkStall() {
-        if (isGone() || hlsState != HLS_ON || stallChecking || dlnaSession != null) return;
+        if (isGone() || convertState != CONVERT_ON || stallChecking || dlnaSession != null) return;
         RemoteMediaClient client = client();
         MediaStatus status = client != null ? client.getMediaStatus() : null;
         long now = android.os.SystemClock.uptimeMillis();
@@ -1181,13 +1261,14 @@ public class CastActivity extends Activity {
             stallSinceMs = now;
         } else if (now - stallSinceMs >= STALL_MS) {
             stallChecking = true;
-            long at = position > 0 ? position : lastPositionMs;
-            String hls = hlsCastUrl;
-            setStatus("The TV is still loading. Checking the converted stream…");
+            String url = MediaUrls.convertUrl(streamUri.toString(), convertLanIp, convertKey, lastPositionMs);
+            setStatus("The TV is still loading. Checking the converter…");
             Context app = getApplicationContext();
             CONVERTER_CHECK.execute(() -> {
-                String report = Ffmpeg.diagnose(app, hls, at / 1000.0);
-                Log.w(CastHook.TAG, "Converted stream stuck at " + at + " ms:\n" + report);
+                String problem = Ffmpeg.checkConverted(app, url);
+                String report = problem == null ? "The converter on the phone streams (video copied, audio as AAC)."
+                        : "The converter on the phone: " + problem;
+                Log.w(CastHook.TAG, "Converted stream stuck: " + report);
                 main.post(() -> showStall(report));
             });
             return;
@@ -1196,20 +1277,20 @@ public class CastActivity extends Activity {
     }
 
     private void showStall(String report) {
-        if (isGone() || hlsState != HLS_ON) return;
-        StringBuilder message = new StringBuilder("The TV has not played the converted stream (with the audio as AAC) for "
-                + STALL_MS / 1000 + " s.\n\nWhat the phone's server gives for that position:\n").append(report);
-        if (lastMediaError != null) message.append("\n• TV: ").append(lastMediaError);
+        if (isGone() || convertState != CONVERT_ON) return;
+        StringBuilder message = new StringBuilder("The TV has not played the stream with the converted audio for "
+                + STALL_MS / 1000 + " s.\n\n").append(report);
+        if (lastMediaError != null) message.append("\nTV: ").append(lastMediaError);
         RemoteMediaClient client = client();
         MediaStatus status = client != null ? client.getMediaStatus() : null;
-        if (status != null) message.append("\n• TV state: ").append(playerStateName(status.getPlayerState()));
+        if (status != null) message.append("\nTV state: ").append(playerStateName(status.getPlayerState()));
         Log.w(CastHook.TAG, message.toString());
         new AlertDialog.Builder(this)
                 .setTitle("Cast")
                 .setMessage(message.toString())
                 .setPositiveButton("Play the original stream", (d, w) -> {
                     CastSession session = connectedSession();
-                    if (session != null) retryWithoutHls(session, "the TV did not play it");
+                    if (session != null) playOriginal(session, "the TV did not play it");
                 })
                 .setNegativeButton("Keep waiting", (d, w) -> {
                     stallChecking = false;
@@ -1232,13 +1313,18 @@ public class CastActivity extends Activity {
     }
 
     /** The converted stream failed on the Chromecast: send the stream as it is, as before. */
-    private boolean retryWithoutHls(CastSession session, String reason) {
+    private boolean playOriginal(CastSession session, String reason) {
         // Already retrying: the load callback and the status update can both report the failure.
-        if (hlsState != HLS_ON) return true;
+        if (convertState != CONVERT_ON) return true;
         Log.w(CastHook.TAG, "Converted stream failed (" + reason + "), sending the stream as it is");
-        hlsState = HLS_OFF;
-        hlsProblem = "the Chromecast did not play the converted stream (" + reason + ")";
-        converterFailures++;
+        convertState = CONVERT_OFF;
+        convertStartMs = -1;
+        convertOffsetMs = 0;
+        convertLoading = false;
+        main.removeCallbacks(convertSeek);
+        convertProblem = "the Chromecast did not play the converted stream (" + reason + ")";
+        String log = Ffmpeg.logTail(this, 300);
+        if (log != null) convertProblem += "; converter: " + log;
         loadedSessionId = null;
         main.post(() -> {
             if (!isGone() && session.isConnected()) loadOn(session);
@@ -1250,8 +1336,8 @@ public class CastActivity extends Activity {
     private void showCastError(String message) {
         StringBuilder details = new StringBuilder(message).append("\n\nDetails:");
         for (String problem : castProblems) details.append("\n• ").append(problem);
-        details.append("\n• Audio conversion: ").append(hlsState == HLS_ON ? "on"
-                : "off" + (hlsProblem != null ? " (" + hlsProblem + ")" : ""));
+        details.append("\n• Audio conversion: ").append(convertState == CONVERT_ON ? "on"
+                : "off" + (convertProblem != null ? " (" + convertProblem + ")" : ""));
         if (castUrlShown != null) {
             String url = castUrlShown.length() > 90 ? castUrlShown.substring(0, 90) + "…" : castUrlShown;
             details.append("\n• Stream: ").append(url);

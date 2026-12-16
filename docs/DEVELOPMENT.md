@@ -34,9 +34,9 @@ on both Stremio versions and on the receiver, and what is tested on a device.
 - `scripts/build-ffmpeg-android.sh`: builds the ffmpeg and ffprobe that the patch adds as
   `lib/arm64-v8a/libstreamiocast_ffmpeg.so` / `libstreamiocast_ffprobe.so` (from
   `patches/src/main/resources/stremio/ffmpeg/`). LGPL v3 build of ffmpeg n7.1 with mbedTLS, NDK r27,
-  API 29. `HOST_TEST=1` builds the same components for Linux, to try Stremio's `server.js` on a PC:
-  `FFMPEG_BIN=... FFPROBE_BIN=... node server.js`, then open
-  `http://127.0.0.1:11470/hlsv2/test/master.m3u8?mediaURL=<file url>&videoCodecs=h264&audioCodecs=aac&maxAudioChannels=2`.
+  API 29. `HOST_TEST=1` builds the same components for Linux, to try the converter on a PC: run
+  `ConvertServer` (it has no Android classes) with that ffmpeg, then open
+  `http://127.0.0.1:11471/convert?k=<key>&t=<start s>&u=<file url>` in Chrome (a `<video>` plays it).
 
 ## How it works
 

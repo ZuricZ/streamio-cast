@@ -7,10 +7,10 @@ import org.junit.Test;
 
 public class FfmpegTest {
     private static String probe(String video, String audio) {
-        return "{\"format\":{\"name\":\"matroska,webm\"},\"streams\":["
+        return "{\"streams\":["
                 + (video != null ? "{\"track\":\"video\",\"codec\":\"" + video + "\"}," : "")
                 + (audio != null ? "{\"track\":\"audio\",\"codec\":\"" + audio + "\",\"channels\":6}," : "")
-                + "{\"track\":\"subtitle\",\"codec\":\"subrip\"}]}";
+                + "{\"track\":\"subtitle\",\"codec\":\"subrip\"}],\"format\":{\"duration\":5025.37}}";
     }
 
     @Test
@@ -29,8 +29,17 @@ public class FfmpegTest {
     }
 
     @Test
-    public void doesNotConvertWhenTheVideoWouldNeedEncoding() {
-        assertEquals("the video (mpeg4) would need converting too", Ffmpeg.whyNotConvert(probe("mpeg4", "ac3")));
+    public void copiesAnyVideo() {
+        // The video is copied as it is: a Chromecast that cannot play it could not play the original either.
+        assertNull(Ffmpeg.whyNotConvert(probe("mpeg4", "ac3")));
+        assertEquals("the stream has no video", Ffmpeg.whyNotConvert(probe(null, "ac3")));
+    }
+
+    @Test
+    public void durationFromTheProbe() {
+        assertEquals(5_025_370, Ffmpeg.durationMs(probe("h264", "eac3")));
+        assertEquals(0, Ffmpeg.durationMs("{\"streams\":[]}"));
+        assertEquals(0, Ffmpeg.durationMs("<html>"));
     }
 
     @Test
