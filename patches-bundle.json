@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-16T23:23:27",
-  "description": "## [1.2.0-dev.10](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.9...v1.2.0-dev.10) (2026-12-16)\n\n### ✨ New Features\n\n* convert Chromecast audio with the patch's own converter ([feea653](https://github.com/ZuricZ/streamio-cast/commit/feea653ec77cf3d81c31cf59756793aa21c6fbc3))\n\n### 🐛 Bug Fixes\n\n* review findings in the audio converter ([bb654e1](https://github.com/ZuricZ/streamio-cast/commit/bb654e1acc330e8efc862a69f8a361c9a06c0ea7))",
-  "download_url": "https://github.com/ZuricZ/streamio-cast/releases/download/v1.2.0-dev.10/patches-1.2.0-dev.10.mpp",
+  "created_at": "2026-12-17T00:13:55",
+  "description": "## [1.2.0-dev.11](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.10...v1.2.0-dev.11) (2026-12-17)\n\n### 🐛 Bug Fixes\n\n* keep casting with Stremio closed, send subtitles over Cast ([4fd1646](https://github.com/ZuricZ/streamio-cast/commit/4fd16462826aa921dbc886b98393980956308862))\n* review findings in the cast service and subtitle feed ([cca64ad](https://github.com/ZuricZ/streamio-cast/commit/cca64ad2fb9a2ec99c4adaab87f74a39c2cb1017))",
+  "download_url": "https://github.com/ZuricZ/streamio-cast/releases/download/v1.2.0-dev.11/patches-1.2.0-dev.11.mpp",
   "signature_download_url": "",
-  "version": "1.2.0-dev.10"
+  "version": "1.2.0-dev.11"
 }
