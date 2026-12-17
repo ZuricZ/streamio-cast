@@ -33,8 +33,6 @@ import com.google.android.gms.cast.framework.SessionManager;
 import com.google.android.gms.cast.framework.SessionManagerListener;
 import com.google.android.gms.cast.framework.media.RemoteMediaClient;
 
-import org.json.JSONException;
-import org.json.JSONObject;
 
 import java.io.IOException;
 import java.net.ConnectException;
@@ -70,7 +68,6 @@ public class CastActivity extends Activity {
     private static final String KEY_SUBTITLE_SIZE = "subtitle_size";
     /** Stremio's receiver's default subtitle size, for 100 %. */
     private static final double RECEIVER_FONT_EM = 3.0;
-    private static final String MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media";
     private static final int REQUEST_PHONE_PLAYER = 1;
 
     /** Shared by all launches, so a launch does not leave a thread behind. */
@@ -305,6 +302,7 @@ public class CastActivity extends Activity {
                 main.postDelayed(() -> selectRoute(routeId), 500);
                 return;
             }
+            SubtitleFeed.stop();
             if (subtitlesDialog != null) subtitlesDialog.dismiss();
             if (remote != null) {
                 remote.setDevice(null);
@@ -368,6 +366,7 @@ public class CastActivity extends Activity {
         }
         updateProgress();
         updateResult();
+        SubtitleFeed.tick();
     };
 
     @Override
@@ -746,7 +745,10 @@ public class CastActivity extends Activity {
         // The converter checked its own stream already, and a probe would start another ffmpeg.
         if (!converted) checkStream(castUrl);
 
-        String subtitle = receiverSubtitleUrl(lanIp, stremioReceiver);
+        // Casting goes on with Stremio closed: the converter and the subtitles run in this service.
+        CastService.start(this, session.getCastDevice() != null ? session.getCastDevice().getFriendlyName() : null);
+        String subtitle = stremioReceiver ? MediaUrls.subtitleUrl(subtitleUrl, "127.0.0.1", 0)
+                : receiverSubtitleUrl(lanIp);
         castSubtitle = subtitle;
         castSubtitleToStremio = stremioReceiver;
         remote.setSubtitlesVisible(subtitle != null);
@@ -831,44 +833,27 @@ public class CastActivity extends Activity {
     }
 
     /**
-     * Stremio's receiver loads subtitles from a message on the media namespace, as Stremio 1.x sent
-     * it: {@code {type: "TEXT", subtype: "SUBTITLES", trackContentId, offset}} (offset in ms).
+     * Stremio's receiver: the subtitle goes through the Cast connection ({@link SubtitleFeed}), with
+     * the delay and size, which the receiver applies itself. {@code url} is the subtitle on the
+     * phone (Stremio's server), or null for none.
      */
     private void sendSubtitle(CastSession session, String url) {
-        try {
-            if (url == null) {
-                // The receiver keeps the last stream's subtitles. A message without a link clears
-                // them when its offset equals the current one: the first sets offset 0, the second
-                // clears.
-                String clear = new JSONObject().put("type", "TEXT").put("subtype", "SUBTITLES").put("offset", 0).toString();
-                session.sendMessage(MEDIA_NAMESPACE, clear);
-                session.sendMessage(MEDIA_NAMESPACE, clear);
-                return;
-            }
-            JSONObject message = new JSONObject()
-                    .put("type", "TEXT")
-                    .put("subtype", "SUBTITLES")
-                    .put("trackContentId", url)
-                    .put("offset", subtitleDelayMs)
-                    .put("style", new JSONObject().put("fontSize", receiverFontSize()));
-            Log.i(CastHook.TAG, "Subtitles " + url + " with offset " + subtitleDelayMs + " ms");
-            session.sendMessage(MEDIA_NAMESPACE, message.toString()).setResultCallback(status -> {
-                if (!status.isSuccess()) Log.w(CastHook.TAG, "Subtitle message failed: " + status);
-            });
-        } catch (JSONException | RuntimeException e) {
-            Log.w(CastHook.TAG, "Subtitle message failed", e);
+        if (url == null) {
+            SubtitleFeed.clear(session);
+            return;
         }
+        // A converted stream's time 0 is convertOffsetMs of the original: the cues move with it.
+        SubtitleFeed.show(this, url, converting() ? convertOffsetMs : 0, subtitleDelayMs, receiverFontSize());
     }
 
     /**
-     * The subtitle link for the receiver. Stremio's receiver applies the delay itself (sendSubtitle);
-     * for Google's, Stremio's server does. A converted stream's time 0 is {@link #convertOffsetMs} of
-     * the original, so the converter serves its subtitle moved that much earlier.
+     * Google's receiver: a subtitle link for the load, with the delay in it (Stremio's server). A
+     * converted stream's time 0 is {@link #convertOffsetMs} of the original, so the converter serves
+     * its subtitle moved that much earlier.
      */
-    private String receiverSubtitleUrl(String lanIp, boolean stremioReceiver) {
-        long delay = stremioReceiver ? 0 : subtitleDelayMs;
-        if (!converting()) return MediaUrls.subtitleUrl(subtitleUrl, lanIp, delay);
-        String onPhone = MediaUrls.subtitleUrl(subtitleUrl, "127.0.0.1", delay);
+    private String receiverSubtitleUrl(String lanIp) {
+        if (!converting()) return MediaUrls.subtitleUrl(subtitleUrl, lanIp, subtitleDelayMs);
+        String onPhone = MediaUrls.subtitleUrl(subtitleUrl, "127.0.0.1", subtitleDelayMs);
         return onPhone == null || lanIp == null ? null
                 : MediaUrls.convertSubtitleUrl(onPhone, convertLanIp, convertKey, convertOffsetMs);
     }
@@ -1116,6 +1101,8 @@ public class CastActivity extends Activity {
     private void stopCasting() {
         if (dlnaSession != null) stopDlna(true);
         if (castContext != null) castContext.getSessionManager().endCurrentSession(true);
+        SubtitleFeed.stop();
+        CastService.stop(this);
         finishWithResult();
     }
 
@@ -1181,8 +1168,19 @@ public class CastActivity extends Activity {
                 String problem = codecs.whyNot;
                 String key = null;
                 if (problem == null) {
-                    // Started in Stremio's server process; else here, while the cast screen is open.
-                    if (!Ffmpeg.ping() && !Ffmpeg.startServer(app)) problem = "the converter did not start";
+                    // The converter runs in CastService, which keeps it going with Stremio closed.
+                    CastService.start(app, null);
+                    boolean up = false;
+                    for (int i = 0; i < 25 && !(up = Ffmpeg.ping()); i++) {
+                        try {
+                            Thread.sleep(200);
+                        } catch (InterruptedException e) {
+                            break;
+                        }
+                    }
+                    // Android may refuse the service (an app in the background, some phones): then
+                    // here, for as long as Android lets the app run.
+                    if (!up && !Ffmpeg.startServer(app)) problem = "the converter did not start";
                     key = Ffmpeg.key(app);
                     if (problem == null && key == null) problem = "no converter key";
                 }
@@ -1237,11 +1235,8 @@ public class CastActivity extends Activity {
                     return;
                 }
                 convertOffsetMs = start;
-                // Google's receiver has its subtitle link from the load; Stremio's takes a new one.
-                if (session != null && castSubtitle != null && castSubtitleToStremio) {
-                    castSubtitle = receiverSubtitleUrl(convertLanIp, true);
-                    sendSubtitle(session, castSubtitle);
-                }
+                // Google's receiver has its subtitle link from the load; Stremio's gets the cues moved.
+                if (castSubtitle != null && castSubtitleToStremio) SubtitleFeed.setShift(start);
             });
         });
     }

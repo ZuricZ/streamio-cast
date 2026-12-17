@@ -19,13 +19,12 @@ import java.security.SecureRandom;
  *
  * <p>Chromecasts cannot decode the DD+, AC3, DTS or TrueHD audio of most releases. As desktop
  * Stremio does, the stream then goes to the Chromecast through ffmpeg: the video copied, the audio
- * as stereo AAC, in one Matroska stream. The converter runs in Stremio's server process, which its
- * foreground service keeps alive while the TV plays.
+ * as stereo AAC, in one Matroska stream. The converter runs in {@link CastService}, which keeps
+ * the app's main process running while the TV plays.
  */
 final class Ffmpeg {
     static final String FFMPEG = "libstreamiocast_ffmpeg.so";
     static final String FFPROBE = "libstreamiocast_ffprobe.so";
-    private static final String SERVER_PROCESS_SUFFIX = ":stremio_server_process";
     private static final String KEY_FILE = "streamiocast_convert.key";
     private static final String LOG_FILE = "streamiocast_convert.log";
 
@@ -39,8 +38,7 @@ final class Ffmpeg {
 
     /**
      * Called in Application.onCreate of every process. Sets FFMPEG_BIN and FFPROBE_BIN, which
-     * Stremio's server reads when it starts (its /hlsv2/probe gives the codecs), and starts the
-     * converter in the server process.
+     * Stremio's server reads when it starts (its /hlsv2/probe gives the codecs).
      */
     static void onApplicationCreate(Context context) {
         try {
@@ -52,16 +50,14 @@ final class Ffmpeg {
             }
             Os.setenv("FFMPEG_BIN", ffmpeg.getAbsolutePath(), true);
             Os.setenv("FFPROBE_BIN", ffprobe.getAbsolutePath(), true);
-            String process = Application.getProcessName();
-            if (process != null && process.endsWith(SERVER_PROCESS_SUFFIX)) startServer(context);
         } catch (Throwable t) {
             Log.w(CastHook.TAG, "ffmpeg setup failed", t);
         }
     }
 
     /**
-     * Starts the converter in this process if no process has it running. The cast screen calls it
-     * when the server process did not answer, so casting does not depend on that process.
+     * Starts the converter, from {@link CastService}: it listens only while the service runs, in the
+     * app's main process, which the service keeps running while the TV plays.
      */
     static synchronized boolean startServer(Context context) {
         if (server != null) return true;
@@ -81,6 +77,18 @@ final class Ffmpeg {
             Log.i(CastHook.TAG, "Audio converter not started here: " + e.getMessage());
             return false;
         }
+    }
+
+    static synchronized void stopServer() {
+        if (server == null) return;
+        server.stop();
+        server = null;
+        Log.i(CastHook.TAG, "Audio converter stopped");
+    }
+
+    /** A GET of a small text (a subtitle from Stremio's server). Null if it worked, else what went wrong. */
+    static String httpGet(String address, String[] body) {
+        return get(address, null, body, 0);
     }
 
     /** Why the binaries cannot be used, for the error details; null if they can. */

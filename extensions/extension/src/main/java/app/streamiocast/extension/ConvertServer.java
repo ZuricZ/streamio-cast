@@ -258,6 +258,18 @@ final class ConvertServer {
             OutputStream out = s.getOutputStream();
             String path = target.contains("?") ? target.substring(0, target.indexOf('?')) : target;
             Map<String, String> query = parseQuery(target.contains("?") ? target.substring(target.indexOf('?') + 1) : "");
+            if (method.equals("OPTIONS")) {
+                // A browser's CORS preflight (the receiver's page is on the internet, the phone on the
+                // local network): allowed, as Stremio's own server does.
+                String headers = header(head, "access-control-request-headers");
+                out.write(("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n"
+                        + "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n"
+                        + "Access-Control-Allow-Headers: " + (headers != null ? headers : "Range") + "\r\n"
+                        + "Access-Control-Allow-Private-Network: true\r\n"
+                        + "Access-Control-Max-Age: 1728000\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                return;
+            }
             if (!method.equals("GET") && !method.equals("HEAD")) {
                 respond(out, "405 Method Not Allowed", "text/plain", "GET only");
                 return;
@@ -394,47 +406,9 @@ final class ConvertServer {
         }
     }
 
-    private static final java.util.regex.Pattern CUE_TIME = java.util.regex.Pattern.compile(
-            "^\\s*((?:\\d+:)?\\d{1,2}:\\d{2}[.,]\\d{3})\\s*-->\\s*((?:\\d+:)?\\d{1,2}:\\d{2}[.,]\\d{3})(.*)$");
-
-    /**
-     * Moves every cue of a WebVTT (or SRT-like) text {@code shiftMs} earlier. Cues that end before 0
-     * are left out, and one that runs across 0 starts at 0, so the cues stay in order.
-     */
+    /** The subtitle moved {@code shiftMs} earlier (see {@link Vtt#shift}). */
     static String shiftVtt(String vtt, long shiftMs) {
-        StringBuilder result = new StringBuilder();
-        String[] blocks = vtt.replace("\r", "").split("\n\n+");
-        for (String block : blocks) {
-            String[] lines = block.split("\n");
-            boolean keep = true;
-            for (int i = 0; i < lines.length; i++) {
-                java.util.regex.Matcher m = CUE_TIME.matcher(lines[i]);
-                if (!m.matches()) continue;
-                long start = cueMs(m.group(1)) - shiftMs;
-                long end = cueMs(m.group(2)) - shiftMs;
-                if (end <= 0) {
-                    keep = false;
-                } else {
-                    lines[i] = cueTime(Math.max(0, start)) + " --> " + cueTime(end) + m.group(3);
-                }
-                break;
-            }
-            if (keep && !block.trim().isEmpty()) result.append(String.join("\n", lines)).append("\n\n");
-        }
-        return result.toString();
-    }
-
-    private static long cueMs(String time) {
-        String[] parts = time.replace(',', '.').split(":");
-        long ms = 0;
-        for (int i = 0; i < parts.length - 1; i++) ms = ms * 60 + Long.parseLong(parts[i]);
-        String[] seconds = parts[parts.length - 1].split("\\.");
-        return (ms * 60 + Long.parseLong(seconds[0])) * 1000 + Long.parseLong(seconds[1]);
-    }
-
-    private static String cueTime(long ms) {
-        return String.format(java.util.Locale.ROOT, "%02d:%02d:%02d.%03d",
-                ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
+        return Vtt.format(Vtt.shift(Vtt.parse(vtt), shiftMs));
     }
 
     /**
