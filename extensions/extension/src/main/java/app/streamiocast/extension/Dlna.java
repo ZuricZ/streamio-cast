@@ -294,11 +294,8 @@ final class Dlna {
 
         /** @return {position, duration} in ms; -1 where the TV does not say. */
         long[] position() throws IOException {
-            String reply = av("GetPositionInfo", instance());
-            return new long[]{
-                    DlnaXml.parseTime(DlnaXml.value(reply, "RelTime")),
-                    DlnaXml.parseTime(DlnaXml.value(reply, "TrackDuration")),
-            };
+            String[] times = DlnaXml.values(av("GetPositionInfo", instance()), "RelTime", "TrackDuration");
+            return new long[]{DlnaXml.parseTime(times[0]), DlnaXml.parseTime(times[1])};
         }
 
         boolean hasVolume() {
@@ -413,11 +410,9 @@ final class Dlna {
     static String contentType(String url) {
         try {
             // Asked from the phone, where 127.0.0.1 is Stremio's server.
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            HttpURLConnection c = open(url, null);
             try {
                 c.setRequestMethod("HEAD");
-                c.setConnectTimeout(TIMEOUT_MS);
-                c.setReadTimeout(TIMEOUT_MS);
                 c.setInstanceFollowRedirects(true);
                 return c.getResponseCode() < 400 ? c.getContentType() : null;
             } finally {

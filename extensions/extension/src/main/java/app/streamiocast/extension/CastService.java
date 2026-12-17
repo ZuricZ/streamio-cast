@@ -8,10 +8,12 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.os.Build;
+import android.net.wifi.WifiManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.google.android.gms.cast.framework.CastContext;
@@ -38,12 +40,10 @@ public class CastService extends Service {
      */
     private static final long IDLE_BEFORE_MS = 3 * 60_000, IDLE_AFTER_MS = 20_000;
 
-    private static volatile boolean running;
-
     private final Handler main = new Handler(Looper.getMainLooper());
     /** The converter streams to the TV with the phone locked: the CPU and Wi-Fi stay awake for it. */
-    private android.os.PowerManager.WakeLock wakeLock;
-    private android.net.wifi.WifiManager.WifiLock wifiLock;
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
     private String device;
     private long idleSinceMs = -1;
     private boolean hadSession;
@@ -57,8 +57,8 @@ public class CastService extends Service {
                 idleSinceMs = -1;
                 hadSession = true;
             } else if (idleSinceMs < 0) {
-                idleSinceMs = android.os.SystemClock.uptimeMillis();
-            } else if (android.os.SystemClock.uptimeMillis() - idleSinceMs > idleLimit) {
+                idleSinceMs = SystemClock.uptimeMillis();
+            } else if (SystemClock.uptimeMillis() - idleSinceMs > idleLimit) {
                 Log.i(CastHook.TAG, "No Cast session for " + idleLimit / 1000 + " s, stopping the cast service");
                 stopSelf();
                 return;
@@ -88,14 +88,9 @@ public class CastService extends Service {
         context.stopService(new Intent(context, CastService.class));
     }
 
-    static boolean isRunning() {
-        return running;
-    }
-
     @Override
     public void onCreate() {
         super.onCreate();
-        running = true;
         goForeground();
         Ffmpeg.startServer(this);
         holdLocks();
@@ -111,7 +106,7 @@ public class CastService extends Service {
             return START_NOT_STICKY;
         }
         String named = intent != null ? intent.getStringExtra(EXTRA_DEVICE) : null;
-        if (named != null && !named.equals(device)) device = named;
+        if (named != null) device = named;
         // startForegroundService needs startForeground for every start, not only the first.
         goForeground();
         Ffmpeg.startServer(this);
@@ -120,7 +115,6 @@ public class CastService extends Service {
 
     @Override
     public void onDestroy() {
-        running = false;
         main.removeCallbacks(tick);
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
@@ -137,16 +131,16 @@ public class CastService extends Service {
     @SuppressWarnings("deprecation")
     private void holdLocks() {
         try {
-            android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
+            PowerManager power = getSystemService(PowerManager.class);
             if (power != null) {
-                wakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "streamiocast:casting");
+                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "streamiocast:casting");
                 wakeLock.setReferenceCounted(false);
                 wakeLock.acquire();
             }
-            android.net.wifi.WifiManager wifi = getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+            WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
             if (wifi != null) {
                 // As ExoPlayer's wake mode for network streams.
-                wifiLock = wifi.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "streamiocast:casting");
+                wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "streamiocast:casting");
                 wifiLock.setReferenceCounted(false);
                 wifiLock.acquire();
             }
@@ -187,11 +181,6 @@ public class CastService extends Service {
         Intent stop = new Intent(this, CastService.class).setAction(ACTION_STOP);
         builder.addAction(new Notification.Action.Builder(null, "Stop casting",
                 PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE)).build());
-        Notification notification = builder.build();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
-        }
+        startForeground(NOTIFICATION_ID, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
     }
 }

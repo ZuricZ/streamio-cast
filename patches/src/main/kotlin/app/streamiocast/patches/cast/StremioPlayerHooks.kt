@@ -48,8 +48,8 @@ internal object StremioPlayerHooks {
 
         val player = classes.firstOrNull { c ->
             AccessFlags.INTERFACE.isSet(c.accessFlags) &&
-                c.methods.any { signature(it) == "($URI J)V" } &&
-                c.methods.any { signature(it) == "($track)V" } &&
+                c.methods.any { descriptor(it) == "(${URI}J)V" } &&
+                c.methods.any { descriptor(it) == "($track)V" } &&
                 listOf("getDuration()J", "isPlaying()Z", "pause()V", "release()V", "stop()V").all { k -> c.methods.any { methodKey(it) == k } }
         } ?: return null.also { logger.info("Cast button: no player interface using $track") }
 
@@ -58,16 +58,16 @@ internal object StremioPlayerHooks {
         fun unique(role: String, filter: (Method) -> Boolean) {
             player.methods.filter(filter).singleOrNull()?.let { roles[role] = it }
         }
-        unique("load") { signature(it) == "($URI J)V" }
-        unique("track") { signature(it) == "($track)V" }
-        unique("tracks") { signature(it) == "(Ljava/util/ArrayList;)V" || signature(it) == "(Ljava/util/List;)V" }
-        unique("position") { signature(it) == "()J" && it.name != "getDuration" }
-        unique("play") { signature(it) == "()V" && it.name !in setOf("pause", "release", "stop") }
+        unique("load") { descriptor(it) == "(${URI}J)V" }
+        unique("track") { descriptor(it) == "($track)V" }
+        unique("tracks") { descriptor(it) == "(Ljava/util/ArrayList;)V" || descriptor(it) == "(Ljava/util/List;)V" }
+        unique("position") { descriptor(it) == "()J" && it.name != "getDuration" }
+        unique("play") { descriptor(it) == "()V" && it.name !in setOf("pause", "release", "stop") }
         unique("pause") { methodKey(it) == "pause()V" }
         unique("stop") { methodKey(it) == "stop()V" }
         unique("release") { methodKey(it) == "release()V" }
         // Seek and subtitle delay: told apart by what their implementations call.
-        for (method in player.methods.filter { signature(it) == "(J)V" }) {
+        for (method in player.methods.filter { descriptor(it) == "(J)V" }) {
             val uses = implementations.flatMap { c -> c.methods.filter { methodKey(it) == methodKey(method) } }.flatMap(::uses)
             when {
                 "time-pos" in uses || "setTime" in uses || "nativeSetTime" in uses -> roles.putIfAbsent("seek", method)
@@ -149,6 +149,4 @@ internal object StremioPlayerHooks {
             else -> null
         }
     }.orEmpty()
-
-    private fun signature(method: Method) = method.parameterTypes.joinToString(" ", "(", ")") + method.returnType
 }

@@ -32,6 +32,8 @@ final class Ffmpeg {
     static final String[] CHROMECAST_AUDIO = {"aac", "mp3", "opus"};
 
     private static ConvertServer server;
+    /** Guarded by the class lock, as {@link #key}. */
+    private static String cachedKey;
 
     private Ffmpeg() {
     }
@@ -108,9 +110,10 @@ final class Ffmpeg {
      * it. Kept in the app's files, which both processes read.
      */
     static synchronized String key(Context context) {
+        if (cachedKey != null) return cachedKey;
         File file = new File(context.getFilesDir(), KEY_FILE);
         String key = read(file);
-        if (key != null && key.length() >= 32) return key;
+        if (valid(key)) return cachedKey = key;
         byte[] random = new byte[24];
         new SecureRandom().nextBytes(random);
         StringBuilder hex = new StringBuilder();
@@ -125,7 +128,14 @@ final class Ffmpeg {
         if (!file.exists() && !temp.renameTo(file)) Log.w(CastHook.TAG, "Could not save the converter key");
         //noinspection ResultOfMethodCallIgnored
         temp.delete();
-        return read(file);
+        key = read(file);
+        if (valid(key)) cachedKey = key;
+        return key;
+    }
+
+    /** A saved key is only replaced when it is missing or too short, so a valid one is kept in memory. */
+    private static boolean valid(String key) {
+        return key != null && key.length() >= 32;
     }
 
     static File logFile(Context context) {
@@ -198,7 +208,7 @@ final class Ffmpeg {
     /** Asks Stremio's server (on the phone) which codecs the stream has, and its length. */
     static Codecs checkCodecs(String sourceUrl) {
         String[] body = new String[1];
-        String problem = get(MediaUrls.probeUrl(sourceUrl), null, body, 0);
+        String problem = httpGet(MediaUrls.probeUrl(sourceUrl), body);
         if (problem != null) return new Codecs("the server could not read the stream (" + problem + ")", 0);
         return new Codecs(whyNotConvert(body[0]), durationMs(body[0]));
     }
@@ -212,7 +222,7 @@ final class Ffmpeg {
     static long convertStartMs(String sourceUrl, String key, long startMs) {
         if (startMs <= 0) return 0;
         String[] body = new String[1];
-        String problem = get(MediaUrls.convertStartUrl(sourceUrl, key, startMs), null, body, 0);
+        String problem = httpGet(MediaUrls.convertStartUrl(sourceUrl, key, startMs), body);
         if (problem != null) return -1;
         try {
             return Math.round(Double.parseDouble(body[0].trim()) * 1000);
@@ -224,7 +234,7 @@ final class Ffmpeg {
     /** Whether the converter answers on this phone. */
     static boolean ping() {
         String[] body = new String[1];
-        return get("http://127.0.0.1:" + ConvertServer.PORT + "/ping", null, body, 0) == null && "ok".equals(body[0]);
+        return httpGet(MediaUrls.convertPingUrl(), body) == null && "ok".equals(body[0]);
     }
 
     /**
