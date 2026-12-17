@@ -161,11 +161,19 @@ final class DlnaXml {
 
     /** The text of the first element named {@code name} (any namespace) in a reply, or null. */
     static String value(String xml, String name) {
+        return values(xml, name)[0];
+    }
+
+    /** {@link #value} for several names, from one parse; null where an element is missing. */
+    static String[] values(String xml, String... names) {
+        String[] found = new String[names.length];
         try {
-            return firstText(parse(xml).getDocumentElement(), name);
-        } catch (Exception e) {
-            return null;
+            Element root = parse(xml).getDocumentElement();
+            for (int i = 0; i < names.length; i++) found[i] = firstText(root, names[i]);
+        } catch (Exception ignored) {
+            // Unreadable: all null.
         }
+        return found;
     }
 
     /** DIDL-Lite for a video item, as CurrentURIMetaData. */

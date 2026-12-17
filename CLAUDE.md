@@ -86,7 +86,7 @@ React Native app (`assets/index.android.bundle`). Cast code is in `com.stremio.c
 
 ## Patch design
 
-1. **Bytecode patch**: at the start of `e7` case 2 (or on its returned intent), call an extension method, for example `CastHook.wrap(Intent original, Uri uri, long pos): Intent`. When casting is enabled, return an explicit intent to the extension's `CastActivity` carrying the uri and position; otherwise return the original intent. The user turns on "play in external player" in Stremio settings to use it.
+1. **Bytecode patch**: at the start of `e7` case 2 (or on its returned intent), call the extension: `CastHook.onCreateIntent(Context)` at the start, and `CastHook.wrap(Intent): Intent` on the returned intent, which reads the uri and position from it. When casting is enabled, it returns an explicit intent to the extension's `CastActivity` carrying them; otherwise the original intent. The user turns on "play in external player" in Stremio settings to use it.
 2. **Extension (Kotlin)**:
    - `CastOptionsProvider` (receiver ID is a patch option, `C0CAF481` by default, with an automatic fallback to
      `CC1AD845` at runtime; see `ReceiverChoice`).

@@ -44,8 +44,8 @@ public final class ReceiverChoice {
     }
 
     /**
-     * Gives CastContext the current receiver id if it has another one. Only without a session:
-     * changing it ends the current session.
+     * Gives CastContext the current receiver id if it has another one. Changing it ends the current
+     * session: call it without one, or to end it on purpose (the switch to Google's receiver).
      */
     public static void apply(Context context, CastContext castContext) {
         String id = current(context);

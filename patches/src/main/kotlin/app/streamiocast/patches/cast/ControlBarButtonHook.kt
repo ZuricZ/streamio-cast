@@ -43,7 +43,7 @@ internal object ControlBarButtonHook {
         classDefForEach { classDef ->
             if (classDef.type !in appTypes) return@classDefForEach
             for (method in classDef.methods) {
-                val instructions = method.implementation?.instructions?.toList() ?: continue
+                val instructions = method.implementation?.instructions ?: continue
                 // The register that holds the icon id, and the call that gets it as its icon.
                 var iconRegister = -1
                 instructions.forEachIndexed { index, instruction ->

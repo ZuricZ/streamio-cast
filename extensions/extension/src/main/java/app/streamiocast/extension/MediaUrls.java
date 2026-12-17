@@ -19,6 +19,9 @@ import java.util.Locale;
  * the JVM.
  */
 public final class MediaUrls {
+    /** Stremio's streaming server on the phone. */
+    static final int STREMIO_SERVER_PORT = 11470;
+
     private MediaUrls() {
     }
 
@@ -60,11 +63,7 @@ public final class MediaUrls {
                 result = result.substring(0, pathStart) + "/subtitles.vtt" + result.substring(query);
             }
         } else {
-            try {
-                result = "http://" + lanIp + ":11470/subtitles.vtt?from=" + URLEncoder.encode(url, "UTF-8");
-            } catch (UnsupportedEncodingException e) {
-                throw new IllegalStateException(e);
-            }
+            result = "http://" + lanIp + ":" + STREMIO_SERVER_PORT + "/subtitles.vtt?from=" + encode(url);
         }
         if (offsetMs != 0 && result.contains("/subtitles.vtt?")) result += "&offset=" + offsetMs;
         return result;
@@ -76,7 +75,7 @@ public final class MediaUrls {
      */
     public static String convertUrl(String sourceUrl, String lanIp, String key, long startMs) {
         return "http://" + lanIp + ":" + ConvertServer.PORT + "/convert?k=" + encode(key)
-                + "&t=" + String.format(java.util.Locale.ROOT, "%.3f", startMs / 1000.0)
+                + "&t=" + String.format(Locale.ROOT, "%.3f", startMs / 1000.0)
                 + "&u=" + encode(sourceUrl);
     }
 
@@ -98,6 +97,11 @@ public final class MediaUrls {
                 + "&shift=" + shiftMs + "&u=" + encode(stremioSubtitleUrl);
     }
 
+    /** The converter's health check, asked on the phone itself. */
+    static String convertPingUrl() {
+        return "http://127.0.0.1:" + ConvertServer.PORT + "/ping";
+    }
+
     /** Whether the link is already HLS or DASH: the converter takes single files only. */
     public static boolean isPlaylist(String url) {
         String type = guessContentType(url);
@@ -106,7 +110,7 @@ public final class MediaUrls {
 
     /** Stremio's server's ffprobe of a stream, asked on the phone itself. */
     public static String probeUrl(String sourceUrl) {
-        return "http://127.0.0.1:11470/hlsv2/probe?mediaURL=" + encode(sourceUrl);
+        return "http://127.0.0.1:" + STREMIO_SERVER_PORT + "/hlsv2/probe?mediaURL=" + encode(sourceUrl);
     }
 
     private static String encode(String s) {
@@ -180,8 +184,8 @@ public final class MediaUrls {
      * @return The IPv4 address of the phone on Wi-Fi or Ethernet, or null.
      */
     public static String lanIpv4(Context context) {
-        Network network = lanNetwork(context);
-        return network == null ? null : ipv4Of(context.getSystemService(ConnectivityManager.class), network);
+        Object[] lan = lan(context);
+        return lan == null ? null : (String) lan[1];
     }
 
     /**
@@ -189,28 +193,38 @@ public final class MediaUrls {
      * on. Null without one.
      */
     public static Network lanNetwork(Context context) {
+        Object[] lan = lan(context);
+        return lan == null ? null : (Network) lan[0];
+    }
+
+    /** {network, its IPv4 address} for {@link #lanNetwork}, or null. */
+    private static Object[] lan(Context context) {
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
         if (cm == null) return null;
-        if (isLan(cm, cm.getActiveNetwork())) return cm.getActiveNetwork();
+        Network active = cm.getActiveNetwork();
+        String ip = lanAddress(cm, active);
+        if (ip != null) return new Object[]{active, ip};
         // The active network can be a VPN or mobile data while Wi-Fi is still connected.
         for (Network network : cm.getAllNetworks()) {
-            if (isLan(cm, network)) return network;
+            ip = lanAddress(cm, network);
+            if (ip != null) return new Object[]{network, ip};
         }
         return null;
     }
 
-    private static boolean isLan(ConnectivityManager cm, Network network) {
-        if (network == null) return false;
+    /** The network's IPv4 address if it is Wi-Fi or Ethernet and not a VPN, else null. */
+    private static String lanAddress(ConnectivityManager cm, Network network) {
+        if (network == null) return null;
         NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-        if (caps == null) return false;
+        if (caps == null) return null;
         // A VPN network also reports the transport under it (Wi-Fi) from Android 12, but its
         // address is not reachable from the Chromecast.
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                 && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
-            return false;
+            return null;
         }
-        return ipv4Of(cm, network) != null;
+        return ipv4Of(cm, network);
     }
 
     private static String ipv4Of(ConnectivityManager cm, Network network) {

@@ -1,8 +1,8 @@
 package app.streamiocast.extension;
 
-import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.util.Log;
 
@@ -45,10 +45,11 @@ final class SubtitleFeed {
     private static final Executor IO = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
-    private static Context app;
     /** Where the cues come from (Stremio's server on the phone), and the cues as loaded. */
     private static String source;
     private static List<Vtt.Cue> cues = Collections.emptyList();
+    /** {@link #cues} moved by {@link #shiftMs}, as sent. */
+    private static List<Vtt.Cue> shifted = Collections.emptyList();
     private static boolean loading;
     /** The stream's time 0 in the subtitle's time: the start of a converted stream, else 0. */
     private static long shiftMs;
@@ -72,14 +73,16 @@ final class SubtitleFeed {
      * Shows this subtitle on the TV. {@code url} is a link to Stremio's server on the phone that
      * gives WebVTT ({@code /subtitles.vtt?from=…}); only a new link is fetched again.
      */
-    static void show(Context context, String url, long shift, long delay, String size) {
-        app = context.getApplicationContext();
-        shiftMs = shift;
+    static void show(String url, long shift, long delay, String size) {
+        if (shift != shiftMs) {
+            shiftMs = shift;
+            setCues(cues);
+        }
         delayMs = delay;
         fontSize = size;
         if (!url.equals(source) || (cues.isEmpty() && !loading)) {
             source = url;
-            cues = Collections.emptyList();
+            setCues(Collections.emptyList());
             sent = null;
             load(url);
             return;
@@ -91,6 +94,7 @@ final class SubtitleFeed {
     static void setShift(long shift) {
         if (shift == shiftMs) return;
         shiftMs = shift;
+        setCues(cues);
         sent = null;
         if (active() && !loading) send();
     }
@@ -113,8 +117,13 @@ final class SubtitleFeed {
     static void stop() {
         source = null;
         retryAtMs = 0;
-        cues = Collections.emptyList();
+        setCues(Collections.emptyList());
         sent = null;
+    }
+
+    private static void setCues(List<Vtt.Cue> loaded) {
+        cues = loaded;
+        shifted = Vtt.shift(loaded, shiftMs);
     }
 
     /**
@@ -125,7 +134,7 @@ final class SubtitleFeed {
     static void tick() {
         if (!active() || loading) return;
         if (cues.isEmpty()) {
-            if (retryAtMs != 0 && android.os.SystemClock.uptimeMillis() >= retryAtMs) load(source);
+            if (retryAtMs != 0 && SystemClock.uptimeMillis() >= retryAtMs) load(source);
             return;
         }
         long at = subtitleTime();
@@ -137,7 +146,7 @@ final class SubtitleFeed {
         if (sent.toMs == Long.MAX_VALUE) return;
         // Dense subtitles fill a part with less than REFILL_BEFORE_MS: refill halfway through then.
         long refill = Math.min(REFILL_BEFORE_MS, (sent.toMs - sent.fromMs) / 2);
-        if (at > sent.toMs - refill && android.os.SystemClock.uptimeMillis() - sentAtMs >= MIN_RESEND_MS) send();
+        if (at > sent.toMs - refill && SystemClock.uptimeMillis() - sentAtMs >= MIN_RESEND_MS) send();
     }
 
     private static void load(String url) {
@@ -153,11 +162,11 @@ final class SubtitleFeed {
                 if (problem != null || parsed.isEmpty()) {
                     Log.w(CastHook.TAG, "Subtitles could not be read: " + (problem != null ? problem : "no cues")
                             + "; trying again in " + RETRY_MS / 1000 + " s");
-                    retryAtMs = android.os.SystemClock.uptimeMillis() + RETRY_MS;
+                    retryAtMs = SystemClock.uptimeMillis() + RETRY_MS;
                     return;
                 }
                 Log.i(CastHook.TAG, "Subtitles: " + parsed.size() + " cues");
-                cues = parsed;
+                setCues(parsed);
                 send();
             });
         });
@@ -174,7 +183,7 @@ final class SubtitleFeed {
         CastSession session = session();
         if (session == null || cues.isEmpty()) return;
         long at = Math.max(0, subtitleTime());
-        Vtt.Window window = Vtt.window(Vtt.shift(cues, shiftMs), Math.max(0, at - LEAD_MS), MAX_WINDOW_BYTES);
+        Vtt.Window window = Vtt.window(shifted, Math.max(0, at - LEAD_MS), MAX_WINDOW_BYTES);
         String link = "data:text/vtt;base64,"
                 + Base64.encodeToString(window.vtt.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
         try {
@@ -188,7 +197,7 @@ final class SubtitleFeed {
                 if (!status.isSuccess()) Log.w(CastHook.TAG, "Subtitle message failed: " + status);
             });
             sent = window;
-            sentAtMs = android.os.SystemClock.uptimeMillis();
+            sentAtMs = SystemClock.uptimeMillis();
             Log.i(CastHook.TAG, "Subtitles sent: " + window.cues + " cues from " + window.fromMs + " ms"
                     + (window.toMs == Long.MAX_VALUE ? " to the end" : " to " + window.toMs + " ms")
                     + ", delay " + delayMs + " ms");

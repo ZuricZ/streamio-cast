@@ -17,8 +17,11 @@ internal fun extensionClassName(simpleName: String) = EXTENSION_PACKAGE.replace(
 internal fun javaName(type: String) = type.substring(1, type.length - 1).replace('/', '.')
 
 /** A method's name and descriptor, such as `seek(J)V`, to match it across classes. */
-internal fun methodKey(method: MethodReference) =
-    method.name + method.parameterTypes.joinToString("", "(", ")") + method.returnType
+internal fun methodKey(method: MethodReference) = method.name + descriptor(method)
+
+/** A method's descriptor without its name, such as `(J)V`. */
+internal fun descriptor(method: MethodReference) =
+    method.parameterTypes.joinToString("", "(", ")") + method.returnType
 
 internal fun fieldKey(field: FieldReference) = field.name + ":" + field.type
 

@@ -40,7 +40,7 @@ import java.util.function.Supplier;
 final class ConvertServer {
     static final int PORT = 11471;
     /** The only server {@code /subtitles} fetches from: Stremio's, on the phone. */
-    static final String SUBTITLE_SOURCE = "http://127.0.0.1:11470/";
+    static final String SUBTITLE_SOURCE = "http://127.0.0.1:" + MediaUrls.STREMIO_SERVER_PORT + "/";
     /**
      * Conversions at the same time, the oldest stopped first: the TV's stream, a check from the
      * phone, and a second connection a player may open for a moment.

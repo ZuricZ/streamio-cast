@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.KeyEvent;
 
@@ -41,6 +42,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.Locale;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -209,7 +212,7 @@ public class CastActivity extends Activity {
     /** Renderers found while this screen is open, by id; main thread. */
     private final Map<String, DlnaXml.Renderer> dlnaRenderers = new LinkedHashMap<>();
     /** Devices that answered the search but cannot play video; main thread. */
-    private final java.util.Set<String> dlnaOthers = new java.util.TreeSet<>();
+    private final Set<String> dlnaOthers = new TreeSet<>();
     private int dlnaVolume = -1;
     private boolean dlnaMute;
     private int dlnaPolls;
@@ -304,14 +307,7 @@ public class CastActivity extends Activity {
             }
             SubtitleFeed.stop();
             if (subtitlesDialog != null) subtitlesDialog.dismiss();
-            if (remote != null) {
-                remote.setDevice(null);
-                remote.setVolume(-1, false);
-                remote.setSubtitlesVisible(false);
-                remote.setBuffering(false);
-                remote.setPlaying(false);
-            }
-            setStatus("Casting stopped. Tap the cast icon to cast again.");
+            showStopped();
         }
 
         @Override
@@ -616,15 +612,10 @@ public class CastActivity extends Activity {
     private boolean tryFallback(String reason, boolean remember) {
         if (triedFallback || castContext == null || !ReceiverChoice.canFallBack(this)) return false;
         Log.w(CastHook.TAG, "Stremio's receiver failed (" + reason + "), switching to the Default Media Receiver");
-        switchToDefaultReceiver(remember, "Stremio's receiver did not work (" + reason + "). Trying Google's receiver…");
-        return true;
-    }
-
-    /** Ends the session and reconnects to the same device with Google's Default Media Receiver. */
-    private void switchToDefaultReceiver(boolean remember, String status) {
+        // Ends the session and reconnects to the same device with Google's Default Media Receiver.
         triedFallback = true;
         ReceiverChoice.useFallback(this, remember);
-        setStatus(status);
+        setStatus("Stremio's receiver did not work (" + reason + "). Trying Google's receiver…");
 
         ensureRouter();
         String routeId = lastRouteId != null ? lastRouteId : router.getSelectedRoute().getId();
@@ -645,6 +636,7 @@ public class CastActivity extends Activity {
         } else {
             main.postDelayed(() -> selectRoute(routeId), 500);
         }
+        return true;
     }
 
     /** Cancelling the first picker closes the activity; later ones leave the current session. */
@@ -719,7 +711,7 @@ public class CastActivity extends Activity {
         }
         // Through the audio converter when the Chromecast cannot play the audio (DD+, AC3, DTS):
         // the video is copied, the audio becomes AAC.
-        if (convertState == CONVERT_UNKNOWN) startConverterCheck();
+        startConverterCheck();
         if (convertState == CONVERT_CHECKING) {
             setStatus("Checking the audio…");
             return;
@@ -814,7 +806,7 @@ public class CastActivity extends Activity {
             if (generation != loadGeneration || isGone()) return;
             convertLoading = false;
             if (result.getStatus().isSuccess()) {
-                // castSubtitle: the converter may have said meanwhile where the stream starts.
+                // castSubtitle, not the local subtitle: a DLNA cast may have cleared it meanwhile.
                 if (stremioReceiver) sendSubtitle(session, castSubtitle);
                 // The receiver may be buffering still: show its state, not "Playing".
                 setStatus("Playing");
@@ -825,7 +817,10 @@ public class CastActivity extends Activity {
                 castProblems.add(receiverName(appIdOf(session)) + ": could not load" + (converted ? " the converted stream" : "")
                         + " (" + reason + (lastMediaError != null ? "; " + lastMediaError : "") + ")");
                 loadedSessionId = null;
-                if (converted && playOriginal(session, "load failed")) return;
+                if (converted) {
+                    playOriginal(session, "load failed");
+                    return;
+                }
                 if (tryFallback(reason, false)) return;
                 showCastError("The Cast device could not load the stream (" + reason + ").");
             }
@@ -843,7 +838,7 @@ public class CastActivity extends Activity {
             return;
         }
         // A converted stream's time 0 is convertOffsetMs of the original: the cues move with it.
-        SubtitleFeed.show(this, url, converting() ? convertOffsetMs : 0, subtitleDelayMs, receiverFontSize());
+        SubtitleFeed.show(url, converting() ? convertOffsetMs : 0, subtitleDelayMs, receiverFontSize());
     }
 
     /**
@@ -898,7 +893,10 @@ public class CastActivity extends Activity {
                         castProblems.add((session == null ? "Receiver" : receiverName(appIdOf(session)))
                                 + ": playback error" + (convertState == CONVERT_ON ? " with the converted stream" : "")
                                 + (lastMediaError != null ? " (" + lastMediaError + ")" : ""));
-                        if (convertState == CONVERT_ON && session != null && playOriginal(session, "playback error")) return;
+                        if (convertState == CONVERT_ON && session != null) {
+                            playOriginal(session, "playback error");
+                            return;
+                        }
                         if (!tryFallback("playback error", false)) showCastError("The Cast device could not play the stream.");
                     }
                 } else if (status.getIdleReason() == MediaStatus.IDLE_REASON_FINISHED) {
@@ -1280,10 +1278,10 @@ public class CastActivity extends Activity {
      * (still loading, or buffering), check the converter again and say what happened.
      */
     private void checkStall() {
-        if (isGone() || convertState != CONVERT_ON || stallChecking || dlnaSession != null) return;
+        if (isGone() || !converting() || stallChecking) return;
         RemoteMediaClient client = client();
         MediaStatus status = client != null ? client.getMediaStatus() : null;
-        long now = android.os.SystemClock.uptimeMillis();
+        long now = SystemClock.uptimeMillis();
         long position = client != null ? client.getApproximateStreamPosition() : 0;
         boolean waiting = status == null || status.getPlayerState() == MediaStatus.PLAYER_STATE_BUFFERING
                 || status.getPlayerState() == MediaStatus.PLAYER_STATE_LOADING
@@ -1345,9 +1343,9 @@ public class CastActivity extends Activity {
     }
 
     /** The converted stream failed on the Chromecast: send the stream as it is, as before. */
-    private boolean playOriginal(CastSession session, String reason) {
+    private void playOriginal(CastSession session, String reason) {
         // Already retrying: the load callback and the status update can both report the failure.
-        if (convertState != CONVERT_ON) return true;
+        if (convertState != CONVERT_ON) return;
         Log.w(CastHook.TAG, "Converted stream failed (" + reason + "), sending the stream as it is");
         convertState = CONVERT_OFF;
         convertStartMs = -1;
@@ -1361,7 +1359,6 @@ public class CastActivity extends Activity {
         main.post(() -> {
             if (!isGone() && session.isConnected()) loadOn(session);
         });
-        return true;
     }
 
     /** A Chromecast error, with what each receiver reported and whether the stream opens. */
@@ -1515,7 +1512,7 @@ public class CastActivity extends Activity {
 
     private void castToDlna(DlnaXml.Renderer renderer) {
         dismissPicker();
-        if (castContext != null && isCastSessionActive()) castContext.getSessionManager().endCurrentSession(true);
+        if (isCastSessionActive()) castContext.getSessionManager().endCurrentSession(true);
         DlnaSession current = dlnaSession;
         if (current != null && !current.ended && current.client.renderer.id.equals(renderer.id)
                 && current.source.equals(streamUri.toString())) {
@@ -1814,13 +1811,19 @@ public class CastActivity extends Activity {
                 }
             });
         }
+        showStopped();
+    }
+
+    /** The cast screen after a cast ended, by the TV or from the phone. */
+    private void showStopped() {
         if (remote != null) {
             remote.setDevice(null);
             remote.setVolume(-1, false);
+            remote.setSubtitlesVisible(false);
             remote.setBuffering(false);
             remote.setPlaying(false);
-            setStatus("Casting stopped. Tap the cast icon to cast again.");
         }
+        setStatus("Casting stopped. Tap the cast icon to cast again.");
     }
 
     // endregion
