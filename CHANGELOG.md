@@ -1,3 +1,10 @@
+## [1.2.0-dev.11](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.10...v1.2.0-dev.11) (2026-12-17)
+
+### 🐛 Bug Fixes
+
+* keep casting with Stremio closed, send subtitles over Cast ([4fd1646](https://github.com/ZuricZ/streamio-cast/commit/4fd16462826aa921dbc886b98393980956308862))
+* review findings in the cast service and subtitle feed ([cca64ad](https://github.com/ZuricZ/streamio-cast/commit/cca64ad2fb9a2ec99c4adaab87f74a39c2cb1017))
+
 ## [1.2.0-dev.10](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0-dev.9...v1.2.0-dev.10) (2026-12-16)
 
 ### ✨ New Features
