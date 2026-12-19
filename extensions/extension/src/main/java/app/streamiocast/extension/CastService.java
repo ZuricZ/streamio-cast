@@ -40,6 +40,14 @@ public class CastService extends Service {
      */
     private static final long IDLE_BEFORE_MS = 3 * 60_000, IDLE_AFTER_MS = 20_000;
 
+    /** A TV that plays over DLNA, or null: it streams from the phone like a Chromecast. */
+    private static volatile Dlna.Client dlna;
+    /** Ticks in a row in which the DLNA TV played nothing or did not answer. */
+    private static int dlnaIdleTicks;
+    private static final int DLNA_IDLE_TICKS = 3;
+    private static final java.util.concurrent.Executor DLNA_CHECK =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
     private final Handler main = new Handler(Looper.getMainLooper());
     /** The converter streams to the TV with the phone locked: the CPU and Wi-Fi stay awake for it. */
     private PowerManager.WakeLock wakeLock;
@@ -52,6 +60,7 @@ public class CastService extends Service {
         @Override
         public void run() {
             SubtitleFeed.tick();
+            checkDlna();
             long idleLimit = hadSession ? IDLE_AFTER_MS : IDLE_BEFORE_MS;
             if (connected()) {
                 idleSinceMs = -1;
@@ -82,6 +91,21 @@ public class CastService extends Service {
             // Not allowed from the background: casting goes on as long as Android lets the app run.
             Log.w(CastHook.TAG, "Could not start the cast service", e);
         }
+    }
+
+    /**
+     * Keeps the service running while a TV plays over DLNA: the phone serves torrents and the
+     * converter to it, so the CPU and Wi-Fi have to stay awake as for a Chromecast.
+     */
+    static void startDlna(Context context, Dlna.Client client) {
+        dlna = client;
+        dlnaIdleTicks = 0;
+        start(context, client.renderer.name);
+    }
+
+    /** The DLNA cast ended (stopped from the phone, or the TV stopped). */
+    static void dlnaEnded(Dlna.Client client) {
+        if (dlna == client) dlna = null;
     }
 
     static void stop(Context context) {
@@ -149,7 +173,30 @@ public class CastService extends Service {
         }
     }
 
+    /** Asks the DLNA TV what it does, off the main thread; forgets it once it plays nothing. */
+    private static void checkDlna() {
+        Dlna.Client client = dlna;
+        if (client == null) return;
+        DLNA_CHECK.execute(() -> {
+            String state;
+            try {
+                state = client.transportState();
+            } catch (java.io.IOException e) {
+                state = null;
+            }
+            boolean playing = "PLAYING".equals(state) || "PAUSED_PLAYBACK".equals(state)
+                    || "TRANSITIONING".equals(state);
+            if (playing) {
+                dlnaIdleTicks = 0;
+            } else if (++dlnaIdleTicks >= DLNA_IDLE_TICKS && dlna == client) {
+                Log.i(CastHook.TAG, "DLNA: " + client.renderer.name + " plays nothing (" + state + ")");
+                dlna = null;
+            }
+        });
+    }
+
     private static boolean connected() {
+        if (dlna != null) return true;
         CastContext context = CastContext.getSharedInstance();
         if (context == null) return false;
         CastSession session = context.getSessionManager().getCurrentCastSession();
