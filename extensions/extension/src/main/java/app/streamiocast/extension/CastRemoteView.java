@@ -269,6 +269,14 @@ final class CastRemoteView extends LinearLayout {
         castIcon.setAlpha(device == null ? 0.4f : 1f);
     }
 
+    /** A long press on the status line: the cast screen copies the details for a bug report. */
+    void setOnStatusLongClick(Runnable action) {
+        status.setOnLongClickListener(v -> {
+            action.run();
+            return true;
+        });
+    }
+
     void setStatus(String text) {
         status.setText(text);
     }
