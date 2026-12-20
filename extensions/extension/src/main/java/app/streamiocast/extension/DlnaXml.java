@@ -211,7 +211,8 @@ final class DlnaXml {
     /** {@code H:MM:SS} for UPnP, from milliseconds. */
     static String formatTime(long ms) {
         long s = Math.max(0, ms) / 1000;
-        return String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
+        // Two-digit hours: some TVs read HH:MM:SS only.
+        return String.format(Locale.ROOT, "%02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
     }
 
     /**

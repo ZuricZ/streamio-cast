@@ -252,6 +252,8 @@ final class Dlna {
     static final class Client {
         final DlnaXml.Renderer renderer;
         private final Context context;
+        /** The seek mode this TV took last; REL_TIME until one is refused. */
+        private volatile String seekUnit = "REL_TIME";
 
         Client(Context context, DlnaXml.Renderer renderer) {
             this.renderer = renderer;
@@ -280,11 +282,34 @@ final class Dlna {
             av("Stop", instance());
         }
 
+        /**
+         * Seeks in the video. TVs differ in the seek mode they take (both are standard): the one that
+         * worked is kept, and the other is tried when the TV refuses one.
+         */
         void seek(long positionMs) throws IOException {
-            Map<String, String> args = instance();
-            args.put("Unit", "REL_TIME");
-            args.put("Target", DlnaXml.formatTime(positionMs));
-            av("Seek", args);
+            String first = seekUnit;
+            SoapFault refused = null;
+            for (String unit : first.equals("REL_TIME")
+                    ? new String[]{"REL_TIME", "ABS_TIME"} : new String[]{"ABS_TIME", "REL_TIME"}) {
+                Map<String, String> args = instance();
+                args.put("Unit", unit);
+                args.put("Target", DlnaXml.formatTime(positionMs));
+                try {
+                    av("Seek", args);
+                    seekUnit = unit;
+                    return;
+                } catch (SoapFault e) {
+                    // 402 invalid arguments, 710 seek mode not supported, 711 illegal seek target.
+                    if (e.code != 402 && e.code != 710 && e.code != 711) throw e;
+                    if (refused == null) refused = e;
+                }
+            }
+            throw refused;
+        }
+
+        /** What the TV says it can do now, such as "Play,Stop,Pause,Seek"; null if it does not say. */
+        String transportActions() throws IOException {
+            return DlnaXml.value(av("GetCurrentTransportActions", instance()), "Actions");
         }
 
         /** PLAYING, PAUSED_PLAYBACK, STOPPED, TRANSITIONING, NO_MEDIA_PRESENT, ... */

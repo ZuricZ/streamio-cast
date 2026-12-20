@@ -104,6 +104,8 @@ public class CastActivity extends Activity {
         boolean ended;
         int pollsWithoutPlaying;
         boolean startWarningShown;
+        /** Why the TV did not go to the start position, once it gave up; shown once. */
+        volatile String startProblem;
 
         DlnaSession(Dlna.Client client, String source) {
             this.client = client;
@@ -143,6 +145,8 @@ public class CastActivity extends Activity {
         refreshPicker();
     };
     private AlertDialog errorDialog;
+    /** The last error and status shown, for "Copy details". */
+    private String lastError, lastStatus;
 
     /** Session the stream was loaded on, so a resumed or second device loads it once. */
     private String loadedSessionId;
@@ -217,6 +221,9 @@ public class CastActivity extends Activity {
     private boolean dlnaMute;
     private int dlnaPolls;
     private int dlnaPollFailures;
+    private String dlnaNotice;
+    private long dlnaNoticeUntilMs;
+    private static final long DLNA_NOTICE_MS = 8000;
     private final Runnable dlnaPoll = this::pollDlna;
     /** Google Play services or the Cast framework are not available: DLNA only. */
     private boolean castUnavailable;
@@ -241,6 +248,7 @@ public class CastActivity extends Activity {
     private final SessionManagerListener<CastSession> sessionListener = new SessionManagerListener<CastSession>() {
         @Override
         public void onSessionStarting(CastSession session) {
+            connectStarted();
             if (dlnaSession != null) stopDlna(true);
             dismissPicker();
             setStatus("Connecting…");
@@ -255,6 +263,7 @@ public class CastActivity extends Activity {
 
         @Override
         public void onSessionStartFailed(CastSession session, int error) {
+            connectStarted();
             Log.w(CastHook.TAG, "Session start failed: " + CastStatusCodes.getStatusCodeString(error));
             // Remembered only when the device says it does not know the receiver app.
             boolean receiverMissing = error == CastStatusCodes.APPLICATION_NOT_FOUND;
@@ -267,6 +276,7 @@ public class CastActivity extends Activity {
 
         @Override
         public void onSessionResuming(CastSession session, String sessionId) {
+            connectStarted();
             dismissPicker();
             setStatus("Reconnecting…");
         }
@@ -331,6 +341,37 @@ public class CastActivity extends Activity {
             lastMediaError = d.toString();
             Log.w(CastHook.TAG, "Media error: " + lastMediaError);
         }
+    };
+
+    /** The route last picked, until the Cast framework starts a session for it. */
+    private String connectRouteId;
+    private int connectRetries;
+    private static final long CONNECT_TIMEOUT_MS = 15_000;
+    /**
+     * The Cast framework did not start a session for the picked device: pick it again once, with
+     * the receiver set again, then say so (it waited for ever before).
+     */
+    private final Runnable connectTimeout = () -> {
+        String routeId = connectRouteId;
+        if (routeId == null || isGone() || connectedSession() != null || dlnaSession != null) return;
+        ensureRouter();
+        MediaRouter.RouteInfo route = null;
+        for (MediaRouter.RouteInfo r : router.getRoutes()) if (r.getId().equals(routeId)) route = r;
+        String name = route != null ? route.getName() : "the device";
+        Log.w(CastHook.TAG, "No Cast session started for " + name + " in " + CONNECT_TIMEOUT_MS / 1000
+                + " s (receiver " + ReceiverChoice.current(this) + ", route "
+                + (route == null ? "gone" : (route.isSelected() ? "selected" : "not selected")
+                + (route.isConnecting() ? ", connecting" : "")) + ")");
+        router.unselect(MediaRouter.UNSELECT_REASON_STOPPED);
+        if (connectRetries++ == 0 && route != null) {
+            if (castContext != null && !isCastSessionActive()) ReceiverChoice.apply(this, castContext);
+            setStatus("Still connecting to " + name + "…");
+            main.postDelayed(() -> selectRoute(routeId), 1000);
+            return;
+        }
+        connectRouteId = null;
+        castProblems.add(name + ": the phone's Cast service did not start a session");
+        showCastError("Could not connect to " + name + ". Restart the TV's Cast app (or the TV) and try again.");
     };
 
     /** Reconnects if the session does not report its end after a receiver change. */
@@ -582,12 +623,22 @@ public class CastActivity extends Activity {
         selectRoute(route.getId());
     }
 
+    /** The Cast framework took the picked device: the connect watchdog is not needed. */
+    private void connectStarted() {
+        connectRouteId = null;
+        main.removeCallbacks(connectTimeout);
+    }
+
     private void selectRoute(String routeId) {
         if (isGone()) return;
         ensureRouter();
         for (MediaRouter.RouteInfo route : router.getRoutes()) {
             if (route.getId().equals(routeId)) {
                 setStatus("Connecting to " + route.getName() + "…");
+                if (!routeId.equals(connectRouteId)) connectRetries = 0;
+                connectRouteId = routeId;
+                main.removeCallbacks(connectTimeout);
+                main.postDelayed(connectTimeout, CONNECT_TIMEOUT_MS);
                 if (route.isSelected()) {
                     // Selecting it again does nothing; unselect first, then select it.
                     router.unselect(MediaRouter.UNSELECT_REASON_STOPPED);
@@ -1406,11 +1457,12 @@ public class CastActivity extends Activity {
                     .setMessage(message)
                     .setPositiveButton("Play on this phone", (d, w) -> playOnPhone())
                     .setNeutralButton("Devices", (d, w) -> showPicker())
-                    .setNegativeButton(android.R.string.cancel, null)
+                    .setNegativeButton("Copy details", (d, w) -> copyDetails())
                     .create();
         } else {
             errorDialog.setMessage(message);
         }
+        lastError = message;
         if (!errorDialog.isShowing()) errorDialog.show();
     }
 
@@ -1420,6 +1472,33 @@ public class CastActivity extends Activity {
 
     private void setStatus(String text) {
         if (remote != null) remote.setStatus(text);
+        lastStatus = text;
+    }
+
+    /**
+     * Copies what went wrong and the patch's recent log, links cut to their host, for a bug report:
+     * from the error dialog, or a long press on the status line.
+     */
+    private void copyDetails() {
+        String error = lastError, status = lastStatus;
+        android.content.Context app = getApplicationContext();
+        BACKGROUND.execute(() -> {
+            StringBuilder text = new StringBuilder("Stremio Cast details\n");
+            text.append("Android ").append(android.os.Build.VERSION.RELEASE)
+                    .append(", ").append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL).append('\n');
+            text.append("Receiver: ").append(ReceiverChoice.current(app)).append('\n');
+            if (status != null) text.append("Status: ").append(status).append('\n');
+            if (error != null) text.append("\n").append(error).append('\n');
+            text.append("\nLog:\n").append(DebugLog.recent(200));
+            String copied = DebugLog.redact(text.toString());
+            main.post(() -> {
+                android.content.ClipboardManager clipboard = app.getSystemService(android.content.ClipboardManager.class);
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Stremio Cast details", copied));
+                }
+                android.widget.Toast.makeText(app, "Details copied", android.widget.Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     /** Sets the result like external players do, so Stremio can resume from the position. */
@@ -1504,6 +1583,7 @@ public class CastActivity extends Activity {
             remote.setSubtitlesVisible(false);
             remote.setReceiverButtonVisible(false);
             setStatus("Reconnecting…");
+            CastService.startDlna(this, session.client);
             startDlnaPolling();
         } else {
             loadOnDlna(session.client.renderer);
@@ -1566,7 +1646,9 @@ public class CastActivity extends Activity {
                 session.client.load(castUrl, title, mimeType);
                 session.client.play();
                 main.post(() -> {
-                    if (dlnaSession == session) startDlnaPolling();
+                    if (dlnaSession != session) return;
+                    CastService.startDlna(this, session.client);
+                    startDlnaPolling();
                 });
             } catch (IOException | RuntimeException e) {
                 Log.w(CastHook.TAG, "DLNA: load failed on " + renderer.name, e);
@@ -1577,6 +1659,36 @@ public class CastActivity extends Activity {
                 });
             }
         });
+    }
+
+    /** A message about the DLNA TV that the next status polls leave on screen for a while. */
+    private void showDlnaNotice(String notice) {
+        dlnaNotice = notice;
+        dlnaNoticeUntilMs = SystemClock.uptimeMillis() + DLNA_NOTICE_MS;
+        setStatus(notice);
+    }
+
+    /** The TV's state, unless a notice is still shown. */
+    private void dlnaStatus(String status) {
+        if (dlnaNotice != null && SystemClock.uptimeMillis() < dlnaNoticeUntilMs) return;
+        dlnaNotice = null;
+        setStatus(status);
+    }
+
+    /** On DLNA_IO: why a seek failed, as the TV tells it. */
+    private static String seekProblem(Dlna.Client client, IOException e) {
+        String actions = null;
+        try {
+            actions = client.transportActions();
+        } catch (IOException ignored) {
+            // Not every TV answers it.
+        }
+        Log.w(CastHook.TAG, "DLNA: " + client.renderer.name + " allows: " + actions);
+        String name = client.renderer.name;
+        if (actions != null && !actions.toLowerCase(Locale.ROOT).contains("seek")) {
+            return name + " cannot seek in this video: it plays it from the start only.";
+        }
+        return name + " did not seek (" + e.getMessage() + ").";
     }
 
     private static String dlnaError(DlnaXml.Renderer renderer, Exception e) {
@@ -1649,7 +1761,10 @@ public class CastActivity extends Activity {
             session.pendingSeekMs = 0;
         } catch (IOException e) {
             Log.w(CastHook.TAG, "DLNA: start position refused", e);
-            if (++session.seekAttempts >= 3) session.pendingSeekMs = 0;
+            if (++session.seekAttempts >= 3) {
+                session.pendingSeekMs = 0;
+                session.startProblem = seekProblem(session.client, e);
+            }
         }
     }
 
@@ -1663,12 +1778,18 @@ public class CastActivity extends Activity {
             if (++dlnaPollFailures == 5) {
                 Log.w(CastHook.TAG, "DLNA: " + name + " does not answer", error);
                 session.ended = true;
+                CastService.dlnaEnded(session.client);
                 setStatus(name + " does not answer.");
             }
             return;
         }
         dlnaPollFailures = 0;
         remote.setDevice(name);
+        String startProblem = session.startProblem;
+        if (startProblem != null) {
+            session.startProblem = null;
+            showDlnaNotice(startProblem);
+        }
         if (volume >= 0) {
             dlnaVolume = volume;
             dlnaMute = mute;
@@ -1688,7 +1809,7 @@ public class CastActivity extends Activity {
                 session.playing = true;
                 session.sawPlaying = true;
                 session.ended = false;
-                setStatus("Playing");
+                dlnaStatus("Playing");
                 remote.setBuffering(false);
                 remote.setPlaying(true);
                 break;
@@ -1696,12 +1817,12 @@ public class CastActivity extends Activity {
                 session.playing = false;
                 session.sawPlaying = true;
                 session.ended = false;
-                setStatus("Paused");
+                dlnaStatus("Paused");
                 remote.setBuffering(false);
                 remote.setPlaying(false);
                 break;
             case "TRANSITIONING":
-                setStatus("Buffering…");
+                dlnaStatus("Buffering…");
                 remote.setBuffering(true);
                 break;
             case "STOPPED":
@@ -1710,6 +1831,7 @@ public class CastActivity extends Activity {
                 remote.setPlaying(false);
                 if (session.sawPlaying) {
                     session.ended = true;
+                    CastService.dlnaEnded(session.client);
                     remote.setBuffering(false);
                     boolean finished = durationMs > 0 && lastPositionMs >= durationMs - 30_000;
                     setStatus(finished ? "Finished" : "Stopped on " + name + ".");
@@ -1752,8 +1874,9 @@ public class CastActivity extends Activity {
                 session.skipPositionPolls = 2;
             } catch (IOException e) {
                 Log.w(CastHook.TAG, "DLNA: seek failed", e);
+                String problem = seekProblem(session.client, e);
                 main.post(() -> {
-                    if (dlnaSession == session) setStatus(session.client.renderer.name + " did not seek.");
+                    if (dlnaSession == session) showDlnaNotice(problem);
                 });
             }
         });
@@ -1800,6 +1923,7 @@ public class CastActivity extends Activity {
         DlnaSession session = dlnaSession;
         if (session == null) return;
         dlnaSession = null;
+        CastService.dlnaEnded(session.client);
         main.removeCallbacks(dlnaPoll);
         updateReceiverButton();
         if (stopTv) {
@@ -1895,6 +2019,7 @@ public class CastActivity extends Activity {
         remote.setTitle(MediaUrls.titleFrom(streamUri));
         remote.setDevice(null);
         remote.setProgress(lastPositionMs, 0);
+        remote.setOnStatusLongClick(this::copyDetails);
         setContentView(remote);
     }
 

@@ -243,6 +243,17 @@ Findings while building it:
   other (checked in Chromium with the receiver's own scripts). Delay and size still go in the same message.
   Google's receiver keeps the subtitle link in the load (converted streams through the converter's
   `/subtitles`, which now answers CORS preflights). Not yet tried on a device.
+- Google TV report (2026-12-19, v1.2.0): (1) picking the Google TV as a Chromecast stayed on "Connecting to
+  <TV>…" for ever: no session event at all, so the Cast framework never started one (cause not known; no log).
+  CastActivity now has a 15 s connect watchdog: it unselects the route, sets the receiver again and picks it
+  once more, then shows an error. (2) The TV also answered as a DLNA renderer (an app on it). That cast failed
+  on the TV after 5-10 min, and start position, seeking and volume did not work. DLNA casts did not keep
+  CastService running (it stopped after 3 min without a Cast session, taking the wake and Wi-Fi locks);
+  now `CastService.startDlna` keeps it while the TV plays (it asks the TV every 10 s). Seek sends
+  `HH:MM:SS` and tries `ABS_TIME` when `REL_TIME` is refused (402/710/711), and a refused seek says why
+  (`GetCurrentTransportActions`). Not yet confirmed on the TV.
+- "Copy details" in the error dialog, or a long press on the cast screen's status line, copies the patch's
+  recent log lines (`logcat --pid`, tag `StremioCast`) with every link cut to its host (`DebugLog`).
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
 
 ## References

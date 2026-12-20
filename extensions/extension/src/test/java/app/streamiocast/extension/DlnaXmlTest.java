@@ -117,8 +117,9 @@ public class DlnaXmlTest {
 
     @Test
     public void times() {
-        assertEquals("0:00:00", DlnaXml.formatTime(0));
-        assertEquals("1:02:03", DlnaXml.formatTime(3723999));
+        assertEquals("00:00:00", DlnaXml.formatTime(0));
+        assertEquals("01:02:03", DlnaXml.formatTime(3723999));
+        assertEquals("100:00:00", DlnaXml.formatTime(360_000_000L));
         assertEquals(-1, DlnaXml.parseTime("NOT_IMPLEMENTED"));
         assertEquals(-1, DlnaXml.parseTime(""));
         assertEquals(-1, DlnaXml.parseTime(null));
