@@ -1,3 +1,9 @@
+## [1.2.1-dev.1](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0...v1.2.1-dev.1) (2026-12-20)
+
+### 🐛 Bug Fixes
+
+* Google TV connect hang, DLNA casts in the background, DLNA seeking ([b582b94](https://github.com/ZuricZ/streamio-cast/commit/b582b94d1cd7c6e180c6ba297f1885574847ad52))
+
 ## [1.2.0](https://github.com/ZuricZ/streamio-cast/compare/v1.1.0...v1.2.0) (2026-12-17)
 
 ### ✨ New Features
