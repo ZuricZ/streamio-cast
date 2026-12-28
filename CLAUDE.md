@@ -258,6 +258,12 @@ Findings while building it:
   the description is read with a 10 s timeout and tried twice, requests carry a DLNA User-Agent, and a
   description that is not well-formed XML (Android's parser refuses a whole file for one bare `&`) is read
   field by field (`DlnaXml.parseLoose`). Which of these the Hisense needs is not known yet.
+- dev.2 on the Hisense said "unreadable: SocketException". The phone had NordVPN Meshnet on, which Android
+  runs as a VPN (key icon). With a VPN that does not allow bypass, Android refuses connections tied to the
+  Wi-Fi `Network` (`Network.openConnection`/`bindSocket`, EPERM). The patch tied every TV request to Wi-Fi.
+  Now a SocketException on a Wi-Fi-tied request is retried on the default network (the VPN's routes do not
+  cover the LAN, so it still goes over Wi-Fi), and after one such success requests stop being tied
+  (`MediaUrls.lanBindRefused`). The picker also says when a VPN-type app is on. Not yet tried on the phone.
 - "Copy details" in the error dialog, or a long press on the cast screen's status line, copies the patch's
   recent log lines (`logcat --pid`, tag `StremioCast`) with every link cut to its host (`DebugLog`).
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.

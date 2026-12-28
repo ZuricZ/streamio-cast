@@ -595,6 +595,10 @@ public class CastActivity extends Activity {
             hint.append("These answered but cannot play video: ").append(String.join(", ", dlnaOthers)).append('.');
         }
         if (castUnavailable) hint.append(" Chromecast needs Google Play services.");
+        if (MediaUrls.vpnActive(this)) {
+            hint.append(" A VPN-type app is on (VPN, Meshnet, ad blocker): it can hide TVs from the phone. "
+                    + "Allow local network access in it, or turn it off while casting.");
+        }
         return hint.toString();
     }
 

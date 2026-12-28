@@ -193,8 +193,33 @@ public final class MediaUrls {
      * on. Null without one.
      */
     public static Network lanNetwork(Context context) {
+        if (lanBindRefused) return null;
         Object[] lan = lan(context);
         return lan == null ? null : (Network) lan[0];
+    }
+
+    /**
+     * Android refused to tie a connection to Wi-Fi: a VPN that does not let apps go around it does
+     * that. Connections then go the default way, which reaches the local network through most VPNs.
+     */
+    private static volatile boolean lanBindRefused;
+
+    /** A connection tied to Wi-Fi failed and the same one without worked: stop tying them. */
+    static void lanBindRefused(Exception e) {
+        if (lanBindRefused) return;
+        lanBindRefused = true;
+        android.util.Log.w(CastHook.TAG, "Connections over Wi-Fi refused (" + e + "), using the default network");
+    }
+
+    /** Whether a VPN is on, which can hide TVs and Chromecasts from the phone. */
+    static boolean vpnActive(Context context) {
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        if (cm == null) return false;
+        for (Network network : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true;
+        }
+        return false;
     }
 
     /** {network, its IPv4 address} for {@link #lanNetwork}, or null. */
