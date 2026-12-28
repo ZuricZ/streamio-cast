@@ -145,4 +145,46 @@ public class DlnaXmlTest {
         assertTrue(request.contains("ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n"));
         assertTrue(request.endsWith("\r\n\r\n"));
     }
+
+    @Test
+    public void descriptionThatIsNotQuiteXml() throws Exception {
+        // A bare "&" in the name and a byte order mark: Android's parser refuses the whole file.
+        String xml = "\uFEFF<?xml version=\"1.0\"?>\n<root xmlns=\"urn:schemas-upnp-org:device-1-0\">"
+                + "<device><friendlyName>Living room TV & sound</friendlyName><UDN>uuid:hisense-1</UDN>"
+                + "<serviceList>"
+                + "<service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>"
+                + "<controlURL>/cm</controlURL></service>"
+                + "<service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>"
+                + "<controlURL>/upnp/control/AVTransport1?a=1&b=2</controlURL></service>"
+                + "<service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>"
+                + "<controlURL>/upnp/control/RenderingControl1</controlURL></service>"
+                + "</serviceList></device></root>\u0000";
+        DlnaXml.Renderer renderer = DlnaXml.parseDescription(xml, "http://192.168.1.14:38520/description.xml");
+        assertNotNull(renderer);
+        assertEquals("Living room TV & sound", renderer.name);
+        assertEquals("uuid:hisense-1", renderer.id);
+        assertEquals("192.168.1.14", renderer.host);
+        assertEquals("http://192.168.1.14:38520/upnp/control/AVTransport1?a=1&b=2", renderer.avTransportUrl);
+        assertEquals("http://192.168.1.14:38520/upnp/control/RenderingControl1", renderer.renderingControlUrl);
+        assertEquals("Living room TV & sound", DlnaXml.friendlyName(xml));
+    }
+
+    @Test
+    public void looseDescriptionWithPrefixesAndEscapes() throws Exception {
+        String xml = "<u:root><u:device><u:friendlyName>A &amp; B</u:friendlyName>"
+                + "<u:service><u:serviceType>urn:schemas-upnp-org:service:AVTransport:1</u:serviceType>"
+                + "<u:controlURL>http://192.168.1.14:9000/av</u:controlURL></u:service></u:device></u:root> & junk";
+        DlnaXml.Renderer renderer = DlnaXml.parseDescription(xml, "http://192.168.1.14:38520/d.xml");
+        assertNotNull(renderer);
+        assertEquals("A & B", renderer.name);
+        assertEquals("http://192.168.1.14:9000/av", renderer.avTransportUrl);
+        assertNull(renderer.renderingControlUrl);
+    }
+
+    @Test
+    public void looseDescriptionWithoutAvTransportIsNotARenderer() throws Exception {
+        String xml = "<root><device><friendlyName>Router & co</friendlyName></device></root>";
+        assertNull(DlnaXml.parseDescription(xml, "http://192.168.1.1:5000/igd.xml"));
+        assertEquals("Router & co", DlnaXml.friendlyName(xml));
+    }
 }

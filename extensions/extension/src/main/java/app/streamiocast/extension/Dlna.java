@@ -36,6 +36,8 @@ import java.util.concurrent.Executors;
  */
 final class Dlna {
     private static final int TIMEOUT_MS = 4000;
+    /** Reading a TV's description: some build it slowly. */
+    private static final int DESCRIPTION_TIMEOUT_MS = 10_000;
 
     private Dlna() {
     }
@@ -197,7 +199,15 @@ final class Dlna {
             try {
                 describe.execute(() -> {
                     try {
-                        String xml = get(location, network);
+                        String xml;
+                        try {
+                            xml = get(location, network, DESCRIPTION_TIMEOUT_MS);
+                        } catch (IOException first) {
+                            // TVs that are busy or just woke up answer the second time.
+                            Log.w(CastHook.TAG, "DLNA: " + location + " did not answer (" + first + "), trying again");
+                            Thread.sleep(1000);
+                            xml = get(location, network, DESCRIPTION_TIMEOUT_MS);
+                        }
                         DlnaXml.Renderer renderer = DlnaXml.parseDescription(xml, location);
                         if (!running) return;
                         if (renderer != null) {
@@ -208,12 +218,25 @@ final class Dlna {
                         }
                     } catch (Exception e) {
                         Log.w(CastHook.TAG, "DLNA: could not read " + location, e);
-                        if (running) listener.onOther(hostOf(location) + " (unreadable)");
+                        if (running) listener.onOther(hostOf(location) + " (unreadable: " + reason(e) + ")");
                     }
                 });
             } catch (RuntimeException ignored) {
                 // Stopped meanwhile.
             }
+        }
+
+        /** Why a description could not be read, in a few words for the device list. */
+        static String reason(Exception e) {
+            if (e instanceof SocketTimeoutException) return "no answer in time";
+            if (e instanceof java.net.ConnectException) return "connection refused";
+            String message = e.getMessage();
+            if (message != null && message.startsWith("HTTP ")) {
+                int link = message.indexOf(" for ");
+                return link > 0 ? message.substring(0, link) : message;
+            }
+            if (e instanceof IOException) return e.getClass().getSimpleName();
+            return "not readable XML";
         }
 
         private static String hostOf(String url) {
@@ -450,7 +473,12 @@ final class Dlna {
     }
 
     static String get(String url, Network network) throws IOException {
+        return get(url, network, TIMEOUT_MS);
+    }
+
+    static String get(String url, Network network, int readTimeoutMs) throws IOException {
         HttpURLConnection c = open(url, network);
+        c.setReadTimeout(readTimeoutMs);
         try {
             int code = c.getResponseCode();
             if (code >= 400) throw new IOException("HTTP " + code + " for " + url);
@@ -466,6 +494,8 @@ final class Dlna {
         c.setConnectTimeout(TIMEOUT_MS);
         c.setReadTimeout(TIMEOUT_MS);
         c.setUseCaches(false);
+        // As DLNA controllers name themselves; some TVs answer only to those.
+        c.setRequestProperty("User-Agent", "Android UPnP/1.0 DLNADOC/1.50 StremioCast");
         return (HttpURLConnection) c;
     }
 
