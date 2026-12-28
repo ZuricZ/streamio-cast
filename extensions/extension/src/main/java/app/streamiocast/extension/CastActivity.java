@@ -221,6 +221,14 @@ public class CastActivity extends Activity {
     private boolean dlnaMute;
     private int dlnaPolls;
     private int dlnaPollFailures;
+    /** When the TV last answered a status request (or the load was sent). */
+    private long dlnaAnsweredAtMs;
+    /** Gave up on the TV for not answering; set back when it answers again. */
+    private boolean dlnaSilent;
+    /** Some TVs (Hisense) answer nothing while they open a stream: wait this long before it first plays. */
+    private static final long DLNA_SILENT_LOADING_MS = 120_000;
+    /** And this long once it has played. */
+    private static final long DLNA_SILENT_PLAYING_MS = 30_000;
     private String dlnaNotice;
     private long dlnaNoticeUntilMs;
     private static final long DLNA_NOTICE_MS = 8000;
@@ -1710,6 +1718,8 @@ public class CastActivity extends Activity {
 
     private void startDlnaPolling() {
         dlnaPollFailures = 0;
+        dlnaSilent = false;
+        dlnaAnsweredAtMs = SystemClock.elapsedRealtime();
         main.removeCallbacks(dlnaPoll);
         main.post(dlnaPoll);
     }
@@ -1779,15 +1789,29 @@ public class CastActivity extends Activity {
         main.postDelayed(dlnaPoll, DLNA_POLL_MS);
         String name = session.client.renderer.name;
         if (error != null) {
-            if (++dlnaPollFailures == 5) {
+            dlnaPollFailures++;
+            if (dlnaSilent) return;
+            long silentMs = SystemClock.elapsedRealtime() - dlnaAnsweredAtMs;
+            if (silentMs >= (session.sawPlaying ? DLNA_SILENT_PLAYING_MS : DLNA_SILENT_LOADING_MS)) {
                 Log.w(CastHook.TAG, "DLNA: " + name + " does not answer", error);
+                dlnaSilent = true;
                 session.ended = true;
                 CastService.dlnaEnded(session.client);
                 setStatus(name + " does not answer.");
+            } else if (dlnaPollFailures >= 3) {
+                // Busy opening or buffering the stream, which on some TVs blocks their control.
+                dlnaStatus(session.sawPlaying ? "Waiting for " + name + "…" : name + " is opening the video…");
+                remote.setBuffering(true);
             }
             return;
         }
         dlnaPollFailures = 0;
+        dlnaAnsweredAtMs = SystemClock.elapsedRealtime();
+        if (dlnaSilent) {
+            dlnaSilent = false;
+            Log.i(CastHook.TAG, "DLNA: " + name + " answers again");
+            CastService.startDlna(this, session.client);
+        }
         remote.setDevice(name);
         String startProblem = session.startProblem;
         if (startProblem != null) {
