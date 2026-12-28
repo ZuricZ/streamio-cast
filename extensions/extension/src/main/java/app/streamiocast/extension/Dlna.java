@@ -122,6 +122,7 @@ final class Dlna {
                         network.bindSocket(s);
                     } catch (IOException e) {
                         Log.w(CastHook.TAG, "DLNA: could not bind to Wi-Fi", e);
+                        MediaUrls.lanBindRefused(e);
                     }
                 }
                 s.setSoTimeout(500);
@@ -408,7 +409,12 @@ final class Dlna {
                 throws IOException {
             byte[] body = DlnaXml.soapBody(serviceType, action, args).getBytes(StandardCharsets.UTF_8);
             // Looked up each time: after Wi-Fi reconnects, the old Network no longer works.
-            HttpURLConnection c = open(url, MediaUrls.lanNetwork(context));
+            return overLan(MediaUrls.lanNetwork(context), network -> soapOn(network, url, serviceType, action, body));
+        }
+
+        private String soapOn(Network network, String url, String serviceType, String action, byte[] body)
+                throws IOException {
+            HttpURLConnection c = open(url, network);
             try {
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
@@ -445,16 +451,18 @@ final class Dlna {
      */
     static String probe(Context context, String url) {
         try {
-            HttpURLConnection c = open(url, MediaUrls.lanNetwork(context));
-            try {
-                c.setRequestProperty("Range", "bytes=0-0");
-                c.setInstanceFollowRedirects(true);
-                int code = c.getResponseCode();
-                if (code >= 400) return "HTTP " + code;
-                return "opens (HTTP " + code + (c.getContentType() == null ? "" : ", " + c.getContentType()) + ")";
-            } finally {
-                c.disconnect();
-            }
+            return overLan(MediaUrls.lanNetwork(context), network -> {
+                HttpURLConnection c = open(url, network);
+                try {
+                    c.setRequestProperty("Range", "bytes=0-0");
+                    c.setInstanceFollowRedirects(true);
+                    int code = c.getResponseCode();
+                    if (code >= 400) return "HTTP " + code;
+                    return "opens (HTTP " + code + (c.getContentType() == null ? "" : ", " + c.getContentType()) + ")";
+                } finally {
+                    c.disconnect();
+                }
+            });
         } catch (IOException | RuntimeException e) {
             return "does not open (" + e.getClass().getSimpleName()
                     + (e.getMessage() == null ? "" : ": " + e.getMessage()) + ")";
@@ -484,6 +492,29 @@ final class Dlna {
     }
 
     static String get(String url, Network network, int readTimeoutMs) throws IOException {
+        return overLan(network, n -> getOn(url, n, readTimeoutMs));
+    }
+
+    private interface LanCall<T> {
+        T run(Network network) throws IOException;
+    }
+
+    /**
+     * Runs {@code call} tied to Wi-Fi, and once more without if a socket error came of it: with a
+     * VPN on, Android may refuse to tie connections to Wi-Fi (SocketException, EPERM).
+     */
+    private static <T> T overLan(Network network, LanCall<T> call) throws IOException {
+        try {
+            return call.run(network);
+        } catch (java.net.SocketException e) {
+            if (network == null) throw e;
+            T result = call.run(null);
+            MediaUrls.lanBindRefused(e);
+            return result;
+        }
+    }
+
+    private static String getOn(String url, Network network, int readTimeoutMs) throws IOException {
         HttpURLConnection c = open(url, network);
         c.setReadTimeout(readTimeoutMs);
         c.setRequestProperty("User-Agent", USER_AGENT);

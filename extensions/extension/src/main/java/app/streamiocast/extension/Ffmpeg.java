@@ -287,6 +287,12 @@ final class Ffmpeg {
                 c.disconnect();
             }
         } catch (IOException | RuntimeException e) {
+            if (network != null && e instanceof java.net.SocketException) {
+                // With a VPN on, Android may refuse to tie the connection to Wi-Fi: try without.
+                String retry = get(address, null, body, maxBytes);
+                if (retry == null) MediaUrls.lanBindRefused((java.net.SocketException) e);
+                return retry;
+            }
             return e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
         }
     }
