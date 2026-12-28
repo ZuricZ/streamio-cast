@@ -187,4 +187,32 @@ public class DlnaXmlTest {
         assertNull(DlnaXml.parseDescription(xml, "http://192.168.1.1:5000/igd.xml"));
         assertEquals("Router & co", DlnaXml.friendlyName(xml));
     }
+
+    @Test
+    public void looseDescriptionTakesTheRendererDevicesName() throws Exception {
+        // A root media server with an embedded renderer, and a bare "&": the renderer's own name and UDN.
+        String xml = "<root><device><friendlyName>Server</friendlyName><UDN>uuid:server</UDN>"
+                + "<serviceList><service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType>"
+                + "<controlURL>/cd</controlURL></service></serviceList>"
+                + "<deviceList><device><friendlyName>TV & more</friendlyName><UDN>uuid:renderer</UDN>"
+                + "<serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>"
+                + "<controlURL>/av</controlURL></service></serviceList></device></deviceList></device></root>";
+        DlnaXml.Renderer renderer = DlnaXml.parseDescription(xml, "http://192.168.1.14:38520/d.xml");
+        assertNotNull(renderer);
+        assertEquals("TV & more", renderer.name);
+        assertEquals("uuid:renderer", renderer.id);
+        assertNotNull(renderer.looseReason);
+    }
+
+    @Test
+    public void declaredEncodingIsDropped() throws Exception {
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><root><device><friendlyName>Ž TV</friendlyName>"
+                + "<UDN>uuid:x</UDN><serviceList><service>"
+                + "<serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>"
+                + "<controlURL>/av</controlURL></service></serviceList></device></root>";
+        assertEquals("<?xml version=\"1.0\"?><root>", DlnaXml.clean(xml).substring(0, 27));
+        DlnaXml.Renderer renderer = DlnaXml.parseDescription(xml, "http://192.168.1.14:38520/d.xml");
+        assertEquals("Ž TV", renderer.name);
+        assertNull(renderer.looseReason);
+    }
 }

@@ -36,8 +36,10 @@ import java.util.concurrent.Executors;
  */
 final class Dlna {
     private static final int TIMEOUT_MS = 4000;
+    /** As DLNA controllers name themselves, for the TV only (not stream servers); some TVs answer only to those. */
+    private static final String USER_AGENT = "Android UPnP/1.0 DLNADOC/1.50 StremioCast";
     /** Reading a TV's description: some build it slowly. */
-    private static final int DESCRIPTION_TIMEOUT_MS = 10_000;
+    private static final int DESCRIPTION_TIMEOUT_MS = 6000;
 
     private Dlna() {
     }
@@ -71,7 +73,7 @@ final class Dlna {
 
         private final Context context;
         private final Listener listener;
-        private final ExecutorService describe = Executors.newFixedThreadPool(2);
+        private final ExecutorService describe = Executors.newFixedThreadPool(3);
         /** Description URLs being read or read in this round, so each is read once. */
         private final Set<String> seen = ConcurrentHashMap.newKeySet();
         private volatile boolean running;
@@ -202,7 +204,7 @@ final class Dlna {
                         String xml;
                         try {
                             xml = get(location, network, DESCRIPTION_TIMEOUT_MS);
-                        } catch (IOException first) {
+                        } catch (SocketTimeoutException first) {
                             // TVs that are busy or just woke up answer the second time.
                             Log.w(CastHook.TAG, "DLNA: " + location + " did not answer (" + first + "), trying again");
                             Thread.sleep(1000);
@@ -211,6 +213,10 @@ final class Dlna {
                         DlnaXml.Renderer renderer = DlnaXml.parseDescription(xml, location);
                         if (!running) return;
                         if (renderer != null) {
+                            if (renderer.looseReason != null) {
+                                Log.w(CastHook.TAG, "DLNA: " + location + " is not well-formed XML ("
+                                        + renderer.looseReason + "), read field by field");
+                            }
                             listener.onRenderer(renderer);
                         } else {
                             String name = DlnaXml.friendlyName(xml);
@@ -406,6 +412,7 @@ final class Dlna {
             try {
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
+                c.setRequestProperty("User-Agent", USER_AGENT);
                 c.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
                 c.setRequestProperty("SOAPACTION", "\"" + serviceType + "#" + action + "\"");
                 c.setFixedLengthStreamingMode(body.length);
@@ -479,6 +486,7 @@ final class Dlna {
     static String get(String url, Network network, int readTimeoutMs) throws IOException {
         HttpURLConnection c = open(url, network);
         c.setReadTimeout(readTimeoutMs);
+        c.setRequestProperty("User-Agent", USER_AGENT);
         try {
             int code = c.getResponseCode();
             if (code >= 400) throw new IOException("HTTP " + code + " for " + url);
@@ -494,8 +502,6 @@ final class Dlna {
         c.setConnectTimeout(TIMEOUT_MS);
         c.setReadTimeout(TIMEOUT_MS);
         c.setUseCaches(false);
-        // As DLNA controllers name themselves; some TVs answer only to those.
-        c.setRequestProperty("User-Agent", "Android UPnP/1.0 DLNADOC/1.50 StremioCast");
         return (HttpURLConnection) c;
     }
 
