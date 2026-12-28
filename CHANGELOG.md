@@ -1,3 +1,10 @@
+## [1.2.1-dev.2](https://github.com/ZuricZ/streamio-cast/compare/v1.2.1-dev.1...v1.2.1-dev.2) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* address review of the DLNA description reading ([dde62c9](https://github.com/ZuricZ/streamio-cast/commit/dde62c9cf8ff216bce63461cc90ea90a57161f60))
+* read DLNA TVs whose description failed (Hisense) ([c10e129](https://github.com/ZuricZ/streamio-cast/commit/c10e1298fb11825f5c72f27d0598878e92cccfda))
+
 ## [1.2.1-dev.1](https://github.com/ZuricZ/streamio-cast/compare/v1.2.0...v1.2.1-dev.1) (2026-12-20)
 
 ### 🐛 Bug Fixes
