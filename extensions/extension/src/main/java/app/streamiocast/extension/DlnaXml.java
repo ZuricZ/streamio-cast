@@ -38,6 +38,8 @@ final class DlnaXml {
         final String avTransportType;
         /** Null if the device has no RenderingControl (no volume). */
         final String renderingControlUrl;
+        /** Why the description was read field by field (not well-formed XML), or null. */
+        String looseReason;
         final String renderingControlType;
 
         Renderer(String id, String name, String host, String avTransportUrl, String avTransportType,
@@ -99,7 +101,8 @@ final class DlnaXml {
 
     /** The first friendlyName in a description, or null. */
     static String friendlyName(String xml) {
-        return value(xml, "friendlyName");
+        String name = value(xml, "friendlyName");
+        return name != null ? name : looseText(xml, "friendlyName");
     }
 
     /**
@@ -109,6 +112,79 @@ final class DlnaXml {
      * @return The renderer, or null if the description has no AVTransport.
      */
     static Renderer parseDescription(String xml, String location) throws Exception {
+        try {
+            return parseWellFormed(xml, location);
+        } catch (Exception e) {
+            // Some TVs serve descriptions that are not quite XML (a bare "&" in a name or link),
+            // which Android's strict parser refuses as a whole: read the few fields by hand then.
+            Renderer renderer = parseLoose(xml, location);
+            if (renderer != null) {
+                renderer.looseReason = String.valueOf(e.getMessage());
+                return renderer;
+            }
+            // A device description all the same (it names itself), only not of a video player.
+            if (looseText(xml, "friendlyName") != null) return null;
+            throw e;
+        }
+    }
+
+    /**
+     * {@link #parseDescription} for a description that is not well-formed XML: the first
+     * AVTransport and RenderingControl services, and the first name and UDN.
+     */
+    static Renderer parseLoose(String xml, String location) throws MalformedURLException {
+        String avUrl = null, avType = null, rcUrl = null, rcType = null;
+        int avAt = -1;
+        java.util.regex.Matcher services = LOOSE_SERVICE.matcher(xml);
+        while (services.find()) {
+            String service = services.group(1);
+            String type = looseText(service, "serviceType");
+            String control = looseText(service, "controlURL");
+            if (type == null || control == null) continue;
+            if (type.contains(":AVTransport:") && avUrl == null) {
+                avUrl = control;
+                avType = type;
+                avAt = services.start();
+            } else if (type.contains(":RenderingControl:") && rcUrl == null) {
+                rcUrl = control;
+                rcType = type;
+            }
+        }
+        if (avUrl == null) return null;
+        String base = looseText(xml, "URLBase");
+        if (base == null || base.isEmpty()) base = location;
+        String host = new URL(location).getHost();
+        // The name and UDN of the device with the AVTransport: they come before its services.
+        int deviceAt = -1;
+        java.util.regex.Matcher devices = LOOSE_DEVICE_START.matcher(xml);
+        while (devices.find() && devices.start() < avAt) deviceAt = devices.start();
+        String device = deviceAt >= 0 ? xml.substring(deviceAt, avAt) : xml;
+        String name = looseText(device, "friendlyName");
+        String udn = looseText(device, "UDN");
+        if (name == null || name.isEmpty()) name = host;
+        if (udn == null || udn.isEmpty()) udn = location;
+        return new Renderer(udn, name, host, resolve(base, avUrl), avType,
+                rcUrl == null ? null : resolve(base, rcUrl), rcType);
+    }
+
+    private static final java.util.regex.Pattern LOOSE_DEVICE_START =
+            java.util.regex.Pattern.compile("<(?:[\\w.-]+:)?device[\\s>]");
+    private static final java.util.regex.Pattern LOOSE_SERVICE = java.util.regex.Pattern.compile(
+            "<(?:[\\w.-]+:)?service>(.*?)</(?:[\\w.-]+:)?service>", java.util.regex.Pattern.DOTALL);
+
+    /** The text of the first element {@code name} (any prefix), unescaped; null if there is none. */
+    private static String looseText(String xml, String name) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "<(?:[\\w.-]+:)?" + name + "(?:\\s[^>]*)?>(.*?)</(?:[\\w.-]+:)?" + name + ">",
+                java.util.regex.Pattern.DOTALL).matcher(xml);
+        if (!m.find()) return null;
+        String text = m.group(1).trim();
+        if (text.startsWith("<![CDATA[") && text.endsWith("]]>")) return text.substring(9, text.length() - 3).trim();
+        return text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+                .replace("&apos;", "'").replace("&amp;", "&");
+    }
+
+    private static Renderer parseWellFormed(String xml, String location) throws Exception {
         Document doc = parse(xml);
         String base = firstText(doc.getDocumentElement(), "URLBase");
         if (base == null || base.isEmpty()) base = location;
@@ -266,6 +342,17 @@ final class DlnaXml {
         return new URL(new URL(base), path.trim()).toString();
     }
 
+    /** Without a byte order mark or anything before the first tag, which parsers refuse. */
+    static String clean(String xml) {
+        int start = xml.indexOf('<');
+        String body = start > 0 ? xml.substring(start) : xml;
+        int end = body.lastIndexOf('>');
+        body = end >= 0 ? body.substring(0, end + 1) : body.trim();
+        // The text is already decoded, and is handed to the parser as UTF-8: a declared
+        // encoding (UTF-16, ISO-8859-1) would make it read the bytes wrong.
+        return body.replaceFirst("^(<\\?xml[^>]*?)\\s+encoding\\s*=\\s*([\"'])[^\"']*\\2", "$1");
+    }
+
     private static Document parse(String xml) throws Exception {
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);
@@ -277,7 +364,7 @@ final class DlnaXml {
         }
         factory.setExpandEntityReferences(false);
         DocumentBuilder builder = factory.newDocumentBuilder();
-        return builder.parse(new ByteArrayInputStream(xml.trim().getBytes(StandardCharsets.UTF_8)));
+        return builder.parse(new ByteArrayInputStream(clean(xml).getBytes(StandardCharsets.UTF_8)));
     }
 
     private static String firstText(Element root, String name) {

@@ -252,6 +252,12 @@ Findings while building it:
   now `CastService.startDlna` keeps it while the TV plays (it asks the TV every 10 s). Seek sends
   `HH:MM:SS` and tries `ABS_TIME` when `REL_TIME` is refused (402/710/711), and a refused seek says why
   (`GetCurrentTransportActions`). Not yet confirmed on the TV.
+- Hisense VIDAA TV (2026-12-28, v1.2.1-dev.1; firmware V0000.09.601.Q0804): it answers the DLNA search
+  but every description it gave failed to read, so it was listed as "192.168.1.14 (unreadable)" (the same as
+  "the Hisense does not show up" on 2026-12-15). The reason was not shown. Now: the reason is in that line,
+  the description is read with a 10 s timeout and tried twice, requests carry a DLNA User-Agent, and a
+  description that is not well-formed XML (Android's parser refuses a whole file for one bare `&`) is read
+  field by field (`DlnaXml.parseLoose`). Which of these the Hisense needs is not known yet.
 - "Copy details" in the error dialog, or a long press on the cast screen's status line, copies the patch's
   recent log lines (`logcat --pid`, tag `StremioCast`) with every link cut to its host (`DebugLog`).
 - The template's release workflow fails on every push until `main` and `dev` branches exist on GitHub.
